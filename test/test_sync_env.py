@@ -208,15 +208,18 @@ class _FakePiHoleClient:
     def add_client_device(self, device):
         self.adds.append(device)
         self._clients.append(device)
-        return {"ip": device.ip}
+        # Return proper response format matching Pi-hole API expectations
+        return {"ip": device.ip, "name": device.name or device.ip}
 
     def update_client_device(self, device_name, device):
         self.updates.append((device_name, device))
-        return {"ip": device.ip}
+        # Return proper response format matching Pi-hole API expectations
+        return {"ip": device.ip, "name": device.name or device.ip}
 
     def remove_client_device(self, device_ip):
         self.removes.append(device_ip)
         self._clients = [c for c in self._clients if c.ip != device_ip]
+        # Return proper response format matching Pi-hole API expectations
         return {"ip": device_ip}
 
     def clear_clients(self):
