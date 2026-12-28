@@ -5,13 +5,14 @@ from urllib.parse import urlparse
 from eero_dns_sync.models import AdGuardClientDevice, AdGuardCredentialSet
 from eero_dns_sync.utils import BaseURLSession
 
+# AdGuard Home API documentation: https://github.com/AdguardTeam/AdGuardHome/wiki/AdGuard-Home-API
 
 class AdGuardClient:
     model_fields: ClassVar[set[str]] = {
         "ids",
         "name",
         "tags",
-        "groups",
+        # "groups",
         "use_global_settings",
         "use_global_blocked_services",
     }
@@ -67,11 +68,13 @@ class AdGuardClient:
     def __perform_client_action(self, endpoint: str, payload: dict) -> dict:
         resp = self.session.post(endpoint, json=payload)
         resp.raise_for_status()
-        return resp.json()
+        return payload
 
     def add_client_device(self, device: AdGuardClientDevice) -> dict:
-        payload = asdict(device)
-        payload.pop("params")
+        # Send only the fields AdGuard's add request accepts. ``params`` is a
+        # private carry-over of the raw object read back from the server, so it
+        # is excluded here -- see :meth:`request_payload`.
+        payload = device.request_payload
         return self.__perform_client_action("control/clients/add", payload)
 
     def remove_client_device(self, device_name: str) -> dict:
@@ -85,10 +88,26 @@ class AdGuardClient:
         # device's current field values -- not a merge of the raw ``params`` blob
         # (which carries the nested ``name`` object and version-specific keys that
         # make the server reject the body with HTTP 400).
-        
-        # Use request_payload which is already properly formatted for AdGuard API
-        # but wrap it in "data" as expected by the update endpoint
-        payload = {"data": device.request_payload}
+
+        # For update operations, we should follow the same pattern as add but
+        # include the device name at the top level as expected by the API
+        payload = device.request_payload
+
+        # Ensure the payload has a name field (some versions of AdGuard require this)
+        if "name" not in payload:
+            payload["name"] = device_name
+
+        # Validate that all fields are properly formatted to avoid 400 errors
+        for field in ["ids", "tags"]:
+            if payload.get(field) is None:
+                payload[field] = []
+            elif not isinstance(payload.get(field), list):
+                # Convert single values to lists, but handle edge cases
+                if payload.get(field) == "":
+                    payload[field] = []
+                else:
+                    payload[field] = [payload[field]]
+
         return self.__perform_client_action("control/clients/update", payload)
 
     def get_groups(self) -> list[dict]:
@@ -124,6 +143,12 @@ class AdGuardClient:
         complete desired set (existing groups merged with any newly mapped
         profile group) rather than an incremental delta.
         """
+        # Ensure we don't send None or invalid data that might cause AdGuard to reject the request
+        # if groups is None:
+        #     groups = []
+        # elif not isinstance(groups, list):
+        #     groups = [groups]
+
         payload = {"name": device_name, "data": {"groups": groups}}
         return self.__perform_client_action("control/clients/update", payload)
 

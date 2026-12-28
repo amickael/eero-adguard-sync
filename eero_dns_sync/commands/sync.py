@@ -88,7 +88,7 @@ def _state_signature(device: AdGuardClientDevice) -> dict:
     """
     signature = device.update_dict
     signature["tags"] = _normalise_tags(device.tags)
-    signature["groups"] = sorted(device.groups)
+    # signature["groups"] = sorted(device.groups)
     # ``ids`` are normalised the same way on both sides so a MAC stored in
     # canonical form by AdGuard doesn't differ from the normalised form the
     # desired device carries -- the same normaliser the diff uses to match them.
@@ -234,10 +234,10 @@ class EeroAdGuardSyncHandler:
                 # device's existing AdGuard groups so a sync never clobbers the
                 # groups the user already assigned in the UI. Starting from the
                 # existing list means an already-settled device is a no-op.
-                new_device.groups = _merge_groups(
-                    adguard_device.instance.groups,
-                    [adguard_group_id] if adguard_group_id is not None else [],
-                )
+                # new_device.groups = _merge_groups(
+                #     adguard_device.instance.groups,
+                #     [adguard_group_id] if adguard_group_id is not None else [],
+                # )
                 # Keep the carried-over ``params`` in lockstep with the top-level
                 # fields: the no-op signature compares ``params`` on the current
                 # device against the merged top-level fields on the desired one,
@@ -246,7 +246,7 @@ class EeroAdGuardSyncHandler:
                 new_device.params = {
                     **adguard_device.instance.params,
                     "tags": new_device.tags,
-                    "groups": new_device.groups,
+                    # "groups": new_device.groups,
                     "profile": adguard_device.instance.params.get("profile"),
                 }
                 # Q2 (no-op-skip): avoid a PATCH when the device's desired

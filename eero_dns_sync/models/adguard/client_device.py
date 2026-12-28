@@ -16,7 +16,7 @@ class AdGuardClientDevice(DHCPClientDevice):
     # Native AdGuard client group ids this device belongs to. Populated from the
     # Eero profile via the sync handler's profile -> group mapping. Empty by
     # default so a device with no profile keeps whatever groups AdGuard holds.
-    groups: list[int] = field(default_factory=list)
+    # groups: list[int] = field(default_factory=list)
     params: dict = field(default_factory=dict)
 
     @property
@@ -44,7 +44,7 @@ class AdGuardClientDevice(DHCPClientDevice):
             "ids": self.ids,
             "name": self.name,
             "tags": self.tags,
-            "groups": self.groups,
+            # "groups": self.groups,
             "use_global_settings": self.use_global_settings,
             "use_global_blocked_services": self.use_global_blocked_services,
         }
@@ -97,7 +97,7 @@ class AdGuardClientDevice(DHCPClientDevice):
             ids=list(dhcp_client.identifiers),
             name=dhcp_client.nickname,
             tags=list(dhcp_client.tags),
-            groups=list(dhcp_client.groups),
+            # groups=list(dhcp_client.groups),
             params=dict(dhcp_client.instance.params)
             if getattr(dhcp_client.instance, "params", None)
             else {},
@@ -111,5 +111,5 @@ class AdGuardClientDevice(DHCPClientDevice):
             instance=self,
             tags=self.tags,
             profile=self.params.get("profile"),
-            groups=self.groups,
+            # groups=self.groups,
         )

@@ -74,7 +74,8 @@ class PiHoleClient:
                 self.__sid = sid_cookie
                 # Make sure we set it on the session properly with proper domain/path
                 # Don't pass domain=None as it causes AttributeError in requests library
-                self.session.cookies.set('sid', sid_cookie, domain=None, path='/')
+                self.session.headers["sid"] = sid_cookie
+                # self.session.headers.set('sid', sid_cookie, domain=self.session.base_url, path='/')
             else:
                 # If no sid cookie was returned, try to get token from response body as fallback
                 try:
