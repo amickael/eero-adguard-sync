@@ -61,7 +61,9 @@ class EeroClient(eero.Eero):
         devices: list[EeroClientDevice] = []
         for device in self.devices(network):
             new_device = {}
-            click.echo(device)
+
+            # click.echo(device)
+
             for key in self.device_model_fields:
                 new_device[key] = device[key]
             # Capture the Eero profile name verbatim (Option C). Eero sends

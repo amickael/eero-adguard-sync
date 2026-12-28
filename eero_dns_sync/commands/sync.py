@@ -247,6 +247,7 @@ class EeroAdGuardSyncHandler:
                     **adguard_device.instance.params,
                     "tags": new_device.tags,
                     "groups": new_device.groups,
+                    "profile": adguard_device.instance.params.get("profile"),
                 }
                 # Q2 (no-op-skip): avoid a PATCH when the device's desired
                 # state is already identical to what AdGuard holds. ``params``
@@ -865,7 +866,7 @@ def sync(
         # The cookie is logged to stderr so stdout stays clean, parseable JSON.
         click.echo(f"Eero cookie value: {eero_client.session.cookie}", err=True)
         account = eero_client.account()
-        click.echo(json.dumps(account, indent=2, default=str))
+        # click.echo(json.dumps(account, indent=2, default=str))
         sys.exit(0)
 
     run_sync(

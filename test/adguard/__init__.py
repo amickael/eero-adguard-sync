@@ -1,0 +1,3 @@
+"""
+AdGuard client tests.
+"""

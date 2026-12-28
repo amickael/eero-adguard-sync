@@ -23,6 +23,8 @@ class PiHoleClient:
     long-stable ``/api/`` endpoints and tolerates the v5 vs. v6 response-shape
     drift (``clients``/``data`` keys, ``id`` as ``ipv4:1.2.3.4`` vs. a bare IP),
     because a given fleet may run any recent Pi-hole release.
+
+    http://192.168.5.53/api/docs
     """
 
     model_fields: ClassVar[set[str]] = {"id", "ip", "name", "groups", "params"}
@@ -39,6 +41,8 @@ class PiHoleClient:
         server_url = urlparse(server_ip, "http").geturl().replace("///", "//")
         self.session = BaseURLSession(server_url, timeout=timeout)
         self.__logged_in = False
+        self.__sid = None
+        self.__csrf_token = None
         if auto_auth:
             if not isinstance(credentials, PiHoleCredentialSet):
                 raise ValueError(
@@ -53,17 +57,49 @@ class PiHoleClient:
     def authenticate(self, credentials: PiHoleCredentialSet):
         """Store credentials on the session so every request is authenticated.
 
-        A Web interface API token is sent as the ``Auth`` header (the modern,
-        recommended path); otherwise the Web UI password rides the
-        ``Authorization: password`` header -- Pi-hole's single-password scheme,
-        which has no username. Either rides every request because it is set on the
-        underlying ``requests.Session``.
+        In Pi-hole v6, authentication uses session cookies and CSRF tokens rather than
+        header-based API tokens. The process involves:
+        1. POST to /api/auth with password to get session cookie (sid) and CSRF token
+        2. Use the sid cookie for all subsequent requests
+        3. Include CSRF token in headers for write operations
         """
-        if credentials.token:
+        if credentials.password:
+            # For Pi-hole v6, we need to authenticate via POST /api/auth
+            auth_resp = self.session.post("api/auth", json={"password": credentials.password})
+            auth_resp.raise_for_status()
+
+            # Extract session ID from cookies - the API should set a 'sid' cookie
+            sid_cookie = auth_resp.cookies.get('sid')
+            if sid_cookie:
+                self.__sid = sid_cookie
+                # Make sure we set it on the session properly with proper domain/path
+                # Don't pass domain=None as it causes AttributeError in requests library
+                self.session.cookies.set('sid', sid_cookie, domain=None, path='/')
+            else:
+                # If no sid cookie was returned, try to get token from response body as fallback
+                try:
+                    auth_data = auth_resp.json()
+                    if 'token' in auth_data:
+                        # If we get an API token back instead of a session, use that (v5 style)
+                        self.session.headers["Auth"] = auth_data['token']
+                        self.__logged_in = True
+                        return credentials
+                except:
+                    pass  # No JSON response or no token
+
+            # Parse response for CSRF token if present (Pi-hole v6 returns it in response)
+            try:
+                auth_data = auth_resp.json()
+                if 'csrf_token' in auth_data:
+                    self.__csrf_token = auth_data['csrf_token']
+            except:
+                pass  # CSRF token not returned in response
+
+            self.__logged_in = True
+        elif credentials.token:
+            # Fallback to API token authentication (v5 style)
             self.session.headers["Auth"] = credentials.token
-        elif credentials.password:
-            self.session.headers["Authorization"] = f"password {credentials.password}"
-        self.__logged_in = True
+            self.__logged_in = True
         return credentials
 
     @staticmethod
@@ -105,7 +141,7 @@ class PiHoleClient:
         correct.
         """
         try:
-            resp = self.session.post("api/client", json={"ip": device.ip})
+            resp = self.session.post("api/clients", json={"ip": device.ip})
             resp.raise_for_status()
             result = resp.json()
         except HTTPError as e:
@@ -129,7 +165,7 @@ class PiHoleClient:
         the desired set.
         """
         resp = self.session.post(
-            "api/client",
+            "api/clients",
             json={"ip": device.ip, "name": device.name or device.ip},
         )
         resp.raise_for_status()
@@ -143,13 +179,13 @@ class PiHoleClient:
 
     def remove_client_device(self, device_ip: str) -> dict:
         """Delete a Pi-hole client by its IP address."""
-        resp = self.session.delete(f"api/client/{device_ip}")
+        resp = self.session.delete(f"api/clients/{device_ip}")
         resp.raise_for_status()
         return {"ip": device_ip}
 
     def __add_to_group(self, ip: str, group_id: int) -> dict:
         resp = self.session.post(
-            f"api/client/{ip}/group/{group_id}",
+            f"api/clients/{ip}/group/{group_id}",
             json={"ip": ip},
         )
         resp.raise_for_status()
@@ -197,7 +233,8 @@ class PiHoleClient:
             self.remove_client_device(client.ip)
 
     def get_clients(self) -> list[PiHoleClientDevice]:
-        resp = self.session.get("api/client")
+        """Fetch all clients from Pi-hole."""
+        resp = self.session.get("api/clients")
         resp.raise_for_status()
         devices: list[PiHoleClientDevice] = []
         for client in self.__client_list(resp.json()):

@@ -26,6 +26,29 @@ class AdGuardClientDevice(DHCPClientDevice):
         data.pop("use_global_blocked_services")
         return data
 
+    @property
+    def request_payload(self) -> dict:
+        """The exact ``data`` body AdGuard accepts for a client add/update.
+
+        AdGuard's ``/control/clients`` endpoints decode ``data`` into a strict
+        ``Client`` struct and reject the whole request (HTTP 400) on any field it
+        does not know -- or ``name`` in a shape it does not expect. The
+        :attr:`params` field is a private carry-over of the *raw* object read
+        back from the server (which also nests ``name`` and may hold
+        version-specific keys), so it must never be sent. This returns only the
+        fields AdGuard's request schema accepts, built from the model's own typed
+        fields: ``ids``, ``name``, ``tags``, ``groups``, and the two
+        ``use_global_*`` switches.
+        """
+        return {
+            "ids": self.ids,
+            "name": self.name,
+            "tags": self.tags,
+            "groups": self.groups,
+            "use_global_settings": self.use_global_settings,
+            "use_global_blocked_services": self.use_global_blocked_services,
+        }
+
     @classmethod
     def merge_tags(cls, *tag_lists: list[str]) -> list[str]:
         """Combine tag lists, de-duplicating while preserving first-seen order.

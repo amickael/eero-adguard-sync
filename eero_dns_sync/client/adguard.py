@@ -67,7 +67,7 @@ class AdGuardClient:
     def __perform_client_action(self, endpoint: str, payload: dict) -> dict:
         resp = self.session.post(endpoint, json=payload)
         resp.raise_for_status()
-        return payload
+        return resp.json()
 
     def add_client_device(self, device: AdGuardClientDevice) -> dict:
         payload = asdict(device)
@@ -81,9 +81,14 @@ class AdGuardClient:
     def update_client_device(
         self, device_name: str, device: AdGuardClientDevice
     ) -> dict:
-        new_data = device.update_dict
-        old_data = new_data.pop("params")
-        payload = {"name": device_name, "data": {**old_data, **new_data}}
+        # AdGuard replaces the client's whole state, so the desired state is the
+        # device's current field values -- not a merge of the raw ``params`` blob
+        # (which carries the nested ``name`` object and version-specific keys that
+        # make the server reject the body with HTTP 400).
+        
+        # Use request_payload which is already properly formatted for AdGuard API
+        # but wrap it in "data" as expected by the update endpoint
+        payload = {"data": device.request_payload}
         return self.__perform_client_action("control/clients/update", payload)
 
     def get_groups(self) -> list[dict]:

@@ -15,8 +15,11 @@ class PiHoleCredentialSet:
       to the Pi-hole Web UI, sent as the ``Authorization: password`` header.
 
     A token is preferred when both are supplied.
-    """
 
+    In Pi-hole v6, authentication uses session cookies and CSRF tokens rather than
+    header-based API tokens, so the password field is used for authentication.
+    """
+    
     token: str | None = None
     password: str | None = None
     # Optional extra request params (for example ``?verbose``) that should ride

@@ -348,5 +348,85 @@ def test_group_sync_propagates_non_404_error():
         handler.sync(sync_groups=True)
 
 
+# --- (f) real client sends a clean add/update payload, no raw blob --------
+#
+# These exercise the genuine ``AdGuardClient`` (with a fake session) to lock in
+# the fix for the ``/control/clients/update`` 400: the ``data`` body must carry
+# only the fields AdGuard's request schema accepts, never the raw object read
+# back from ``/control/clients`` (a nested ``name`` object plus
+# version-specific keys that make the server reject the body).
+
+
+def test_update_sends_only_request_fields_not_raw_params(monkeypatch):
+    client = AdGuardClient(server_ip="http://127.0.0.1:80")
+    session = _FakeSession({"control/clients/update": _FakeResponse({"ok": True})})
+    monkeypatch.setattr(client, "session", session)
+
+    # As a real read-back from /control/clients would: the raw object nests
+    # ``name`` and carries keys AdGuard never accepts on a write.
+    device = AdGuardClientDevice(
+        ids=["00:11:22:33:44:55"],
+        name="MyPhone",
+        tags=["Iot", "device_phone"],
+        groups=[10],
+        params={
+            "ids": ["00:11:22:33:44:55"],
+            "name": {"name": "MyPhone", "override": False},
+            "tags": ["Iot", "device_phone"],
+            "groups": [10],
+            "use_global_settings": True,
+            "use_global_blocked_services": True,
+            "enabled": True,
+            "profile": "Iot",
+        },
+    )
+
+    client.update_client_device("MyPhone", device)
+
+    post_calls = [c for c in session.calls if c[0] == "post"]
+    payload = post_calls[-1][2]
+    data = payload["data"]
+    # The raw-object-only keys must NOT be forwarded into the payload.
+    assert "profile" not in data
+    assert "enabled" not in data
+    # ``name`` must be the flat string, not the nested read-back object.
+    assert data["name"] == "MyPhone"
+    # The desired state we merged in must still be present.
+    assert data["tags"] == ["Iot", "device_phone"]
+    assert data["groups"] == [10]
+    assert set(data) == {
+        "ids",
+        "name",
+        "tags",
+        "groups",
+        "use_global_settings",
+        "use_global_blocked_services",
+    }
+
+
+def test_add_sends_only_request_fields_not_raw_params(monkeypatch):
+    client = AdGuardClient(server_ip="http://127.0.0.1:80")
+    session = _FakeSession({"control/clients/add": _FakeResponse({"ok": True})})
+    monkeypatch.setattr(client, "session", session)
+
+    device = AdGuardClientDevice(
+        ids=["00:11:22:33:44:55"],
+        name="MyPhone",
+        tags=["device_phone"],
+        groups=[10],
+        params={"profile": "Iot", "enabled": True},
+    )
+
+    client.add_client_device(device)
+
+    post_calls = [c for c in session.calls if c[0] == "post"]
+    payload = post_calls[-1][2]
+    assert "profile" not in payload
+    assert "params" not in payload
+    assert "enabled" not in payload
+    assert payload["name"] == "MyPhone"
+    assert payload["groups"] == [10]
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__]))
