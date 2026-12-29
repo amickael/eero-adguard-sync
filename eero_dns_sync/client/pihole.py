@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 from typing import ClassVar
 from urllib.parse import urlparse
 
+import click
 from requests import HTTPError
 
 from eero_dns_sync.models import PiHoleClientDevice, PiHoleCredentialSet
@@ -142,14 +144,15 @@ class PiHoleClient:
         correct.
         """
         try:
-            resp = self.session.post("api/clients", json={"ip": device.ip})
+            resp = self.session.post("api/clients", json={"client": device.ip, "comment": device.name})
             resp.raise_for_status()
             result = resp.json()
         except HTTPError as e:
-            errors = ("already exists", "already a known", "duplicate")
+            errors = ("already exists", "already a known", "duplicate", "already present")
             if any(err in e.response.text.lower() for err in errors):
                 result = {"name": device.name, "ip": device.ip}
             else:
+                click.secho(device.name + "(" + device.ip + "): " + e.response.text, fg="red")
                 raise
         for group_id in device.groups:
             self.__add_to_group(device.ip, group_id)
@@ -165,9 +168,11 @@ class PiHoleClient:
         in the desired set it is not yet in, and remove it from any group not in
         the desired set.
         """
-        resp = self.session.post(
-            "api/clients",
-            json={"ip": device.ip, "name": device.name or device.ip},
+        currentClient = json.loads(self.session.get(f"api/clients/{device.ip}").text)["clients"][0]
+        currentClient["groups"].remove(0) if (currentClient.get("groups") and len(currentClient.get("groups")) > 0 and 0 in currentClient["groups"]) else None  # Remove the first element if it exists (usually the default group)
+        resp = self.session.put(
+            "api/clients/"+device.ip,
+            json={"comment": device.name or device.ip},
         )
         resp.raise_for_status()
         current = {int(g) for g in (device.params.get("groups") or [])}
@@ -185,15 +190,25 @@ class PiHoleClient:
         return {"ip": device_ip}
 
     def __add_to_group(self, ip: str, group_id: int) -> dict:
-        resp = self.session.post(
-            f"api/clients/{ip}/group/{group_id}",
-            json={"ip": ip},
+        currentClient = json.loads(self.session.get(f"api/clients/{ip}").text)["clients"][0]
+        currentClient["groups"].remove(0) if 0 in currentClient["groups"] else None  # Remove the first element if it exists (usually the default group)
+        resp = self.session.put(
+            f"api/clients/{ip}",
+            json={
+                "comment": currentClient.get("comment"),
+                "groups": list(set(currentClient.get("groups", []) + [group_id]))
+            },
         )
         resp.raise_for_status()
         return resp.json()
 
     def remove_from_group(self, group_id: int, ip: str) -> dict:
-        resp = self.session.delete(f"api/group/{group_id}/clients/{ip}")
+        currentClient = json.loads(self.session.get(f"api/clients/{ip}").text)["clients"][0]
+        currentClient["groups"].remove(group_id) if group_id in currentClient["groups"] else None
+        resp = self.session.put(f"api/clients/{ip}", json={
+            "comment": currentClient.get("comment"),
+            "groups": currentClient.get("groups", [])
+        })
         resp.raise_for_status()
         return resp.json()
 
