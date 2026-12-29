@@ -499,17 +499,24 @@ class EeroPiHoleSyncHandler:
         for client in eero_clients:
             for interface in client.ip_interfaces:
                 eero_by_ip[interface.ip.compressed] = client
-        pihole_by_ip = {c.ip: c for c in pihole_clients}
+        pihole_by_ip = {c.params["client"]: c for c in pihole_clients}
         eero_ips = set(eero_by_ip)
         pihole_ips = set(pihole_by_ip)
 
+        click.secho(f"IPs to create in Pi-hole: {len(eero_ips - pihole_ips)}", fg="blue")
+        click.secho(f"IPs to update in Pi-hole: {len(eero_ips & pihole_ips)}", fg="blue")
+        click.secho(f"IPs to delete from Pi-hole: {len(pihole_ips - eero_ips)}", fg="blue")
+
         # Create: Eero IPs Pi-hole does not know about.
         for ip in sorted(eero_ips - pihole_ips):
+            click.secho(f"Creating Pi-hole client for IP: {ip} for device '{eero_by_ip[ip].nickname}'", fg="green")
             device = PiHoleClientDevice.from_dhcp_client(eero_by_ip[ip])
+            device.ip = ip
             self.pihole_client.add_client_device(device)
 
         # Update: Eero IPs Pi-hole already knows -- reconcile group membership.
         for ip in sorted(eero_ips & pihole_ips):
+            click.secho(f"Updating Pi-hole client for IP: {ip} for device '{eero_by_ip[ip].nickname}'", fg="yellow")
             dhcp_client = eero_by_ip[ip]
             current = pihole_by_ip[ip]
             device = PiHoleClientDevice.from_dhcp_client(dhcp_client)
@@ -525,6 +532,7 @@ class EeroPiHoleSyncHandler:
         # Delete: Pi-hole IPs that left the Eero DHCP list.
         if delete:
             for ip in sorted(pihole_ips - eero_ips):
+                click.secho(f"Deleting Pi-hole client for IP: {ip}", fg="red")
                 self.pihole_client.remove_client_device(ip)
 
 

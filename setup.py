@@ -34,7 +34,7 @@ setup(
         "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",
     ],
-    packages=find_packages(),
+    packages=find_packages(where="."),
     install_requires=requirements,
     entry_points={
         "console_scripts": [
@@ -42,6 +42,8 @@ setup(
             "eero-sync=eero_dns_sync.main:cli",
             # Legacy name kept for backwards compatibility.
             "eag-sync=eero_dns_sync.__main__:cli",
+            # Finance Manager CLI
+            "finance-manager=finance_manager.finance_manager:cli",
         ],
     },
     python_requires=">=3.8",
