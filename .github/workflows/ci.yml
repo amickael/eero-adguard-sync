@@ -29,8 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The image ships on 3.12; the package supports 3.8+.
-        python-version: ['3.9', '3.11', '3.12']
+        # The image ships on 3.12; the package supports 3.12+.
+        python-version: ['3.12', '3.13']
 
     steps:
       - uses: actions/checkout@v4
