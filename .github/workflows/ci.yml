@@ -33,10 +33,10 @@ jobs:
         python-version: ['3.12', '3.13']
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
 
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # 7.1.0
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
@@ -47,10 +47,10 @@ jobs:
           pip install -e . -r requirements-dev.txt
 
       - name: Lint (ruff)
-        run: ruff check .
+        run: make lint
 
       - name: Test (pytest)
-        run: pytest
+        run: make test
 
   docker:
     name: Build Docker image
@@ -58,7 +58,7 @@ jobs:
     timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
 
       # Build the canonical source-built image. Its context MUST be the
       # repository root so `COPY . .` can see the package, requirements.txt,
