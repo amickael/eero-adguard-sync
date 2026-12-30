@@ -56,10 +56,18 @@ def parse_interval(value: str | None, default: float = 3600.0) -> float:
     default=False,
     help="Run a single sync and exit instead of looping.",
 )
+@click.option(
+    "--delete",
+    "-d",
+    is_flag=True,
+    default=False,
+    help="Delete clients not in the Eero DHCP list on every pass. Also EAG_DELETE.",
+)
 def run(
     target: str | None = None,
     interval: str | None = None,
     once: bool = False,
+    delete: bool = False,
 ):
     """Loop the sync on an interval (the container / unRAID entry-point).
 
@@ -67,7 +75,8 @@ def run(
     ``EAG_*`` names as the ``sync`` command) and runs it, repeating every
     ``--interval`` / ``EAG_INTERVAL`` seconds. This is what the Docker and
     unRAID images run by default so a long-lived container keeps the Eero list in
-    sync. Pass ``--once`` to run a single pass and exit.
+    sync. Pass ``--once`` to run a single pass and exit, and ``--delete`` (or
+    ``EAG_DELETE=true``) to also prune clients that left the Eero DHCP list.
     """
     load_env()
     # EAG_INTERVAL drives "how often to run"; fall back to a sensible 1-hour
@@ -85,7 +94,7 @@ def run(
         start = timer()
         # run_sync resolves every EAG_* credential from the environment itself,
         # so an unattended container needs no flags beyond target/interval.
-        run_sync(target=target, assume_yes=True)
+        run_sync(target=target, delete=delete, assume_yes=True)
         click.echo(
             f"Pass complete in {round(timer() - start, 2)}s; "
             f"next run in {seconds}s"

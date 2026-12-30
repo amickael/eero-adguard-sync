@@ -7,7 +7,11 @@ from urllib.parse import urlparse
 import click
 from requests import HTTPError
 
-from eero_dns_sync.models import PiHoleClientDevice, PiHoleCredentialSet
+from eero_dns_sync.models import (
+    PIHOLE_DEFAULT_GROUP,
+    PiHoleClientDevice,
+    PiHoleCredentialSet,
+)
 from eero_dns_sync.utils import BaseURLSession
 
 
@@ -70,6 +74,13 @@ class PiHoleClient:
             auth_resp = self.session.post("api/auth", json={"password": credentials.password})
             auth_resp.raise_for_status()
 
+            # Best-effort parse of the auth response body: any decode failure
+            # simply means the body-carried fallbacks below do not apply.
+            try:
+                auth_data = auth_resp.json()
+            except ValueError:
+                auth_data = {}
+
             # Extract session ID from cookies - the API should set a 'sid' cookie
             sid_cookie = auth_resp.cookies.get('sid')
             if sid_cookie:
@@ -77,27 +88,17 @@ class PiHoleClient:
                 # Make sure we set it on the session properly with proper domain/path
                 # Don't pass domain=None as it causes AttributeError in requests library
                 self.session.headers["sid"] = sid_cookie
-                # self.session.headers.set('sid', sid_cookie, domain=self.session.base_url, path='/')
             else:
-                # If no sid cookie was returned, try to get token from response body as fallback
-                try:
-                    auth_data = auth_resp.json()
-                    if 'token' in auth_data:
-                        # If we get an API token back instead of a session, use that (v5 style)
-                        self.session.headers["Auth"] = auth_data['token']
-                        self.__logged_in = True
-                        return credentials
-                except:
-                    pass  # No JSON response or no token
+                # No session cookie: fall back to an API token carried in the
+                # response body (v5 style) if the server offered one.
+                token = auth_data.get('token')
+                if token:
+                    self.session.headers["Auth"] = token
+                    self.__logged_in = True
+                    return credentials
 
-            # Parse response for CSRF token if present (Pi-hole v6 returns it in response)
-            try:
-                auth_data = auth_resp.json()
-                if 'csrf_token' in auth_data:
-                    self.__csrf_token = auth_data['csrf_token']
-            except:
-                pass  # CSRF token not returned in response
-
+            # Pi-hole v6 carries a CSRF token in the auth response body.
+            self.__csrf_token = auth_data.get('csrf_token')
             self.__logged_in = True
         elif credentials.token:
             # Fallback to API token authentication (v5 style)
@@ -107,11 +108,20 @@ class PiHoleClient:
 
     @staticmethod
     def __extract_ip(client: dict) -> str:
-        """Return a client's IP from its ``ip`` field or its ``id``.
+        """Return a client's address from whichever field its release uses.
 
-        Newer Pi-hole encodes the address in ``id`` as ``ipv4:1.2.3.4`` /
-        ``ipv6:`` prefix; older builds carry a bare ``ip``. Normalise both.
+        Pi-hole v7 stores the address (an IP *or* a MAC) in ``client`` and uses
+        ``id`` for a per-row database id; v6 encoded the address in ``id`` with
+        an ``ipv4:``/``ipv6:`` prefix; older builds carried a bare ``ip``. The
+        explicit address fields are checked first so a v7 row id can never be
+        mistaken for an address, and a purely numeric ``id`` is never used as
+        one -- it is a row number, and keying clients by it made every
+        already-known client look unknown to the sync (which then re-created
+        everything on every run).
         """
+        address = client.get("client")
+        if address:
+            return str(address)
         ip = client.get("ip")
         if ip:
             return str(ip)
@@ -119,7 +129,7 @@ class PiHoleClient:
         for prefix in ("ipv4:", "ipv6:"):
             if identifier.startswith(prefix):
                 return identifier[len(prefix):]
-        return identifier
+        return "" if identifier.isdigit() else identifier
 
     @staticmethod
     def __client_list(data) -> list[dict]:
@@ -166,17 +176,22 @@ class PiHoleClient:
         Pi-hole has no whole-client PATCH like AdGuard, so "update" means upsert
         the client by IP and then reconcile groups: add the client to any group
         in the desired set it is not yet in, and remove it from any group not in
-        the desired set.
+        the desired set. The implicit default group (id 0) is excluded on both
+        sides -- Pi-hole reports every client as a member of it and it cannot be
+        managed through the API, so counting it would force a write on every
+        sync.
         """
-        currentClient = json.loads(self.session.get(f"api/clients/{device.ip}").text)["clients"][0]
-        currentClient["groups"].remove(0) if (currentClient.get("groups") and len(currentClient.get("groups")) > 0 and 0 in currentClient["groups"]) else None  # Remove the first element if it exists (usually the default group)
         resp = self.session.put(
-            "api/clients/"+device.ip,
+            "api/clients/" + device.ip,
             json={"comment": device.name or device.ip},
         )
         resp.raise_for_status()
-        current = {int(g) for g in (device.params.get("groups") or [])}
-        desired = {int(g) for g in device.groups}
+        current = {
+            int(g)
+            for g in (device.params.get("groups") or [])
+            if int(g) != PIHOLE_DEFAULT_GROUP
+        }
+        desired = {int(g) for g in device.groups if int(g) != PIHOLE_DEFAULT_GROUP}
         for group_id in desired - current:
             self.__add_to_group(device.ip, group_id)
         for group_id in current - desired:
@@ -184,8 +199,18 @@ class PiHoleClient:
         return {"name": device.name, "ip": device.ip}
 
     def remove_client_device(self, device_ip: str) -> dict:
-        """Delete a Pi-hole client by its IP address."""
+        """Delete a Pi-hole client by its IP address.
+
+        A 404 is treated as success: the client is already gone, which is the
+        outcome the sync wants. Pi-hole's list reads can briefly lag its
+        writes (a back-to-back sync computed from a just-written snapshot
+        otherwise crashes with 404s halfway through the delete loop), and
+        tolerating it makes repeated runs idempotent. Any other error still
+        raises so real failures surface loudly.
+        """
         resp = self.session.delete(f"api/clients/{device_ip}")
+        if resp.status_code == 404:
+            return {"ip": device_ip}
         resp.raise_for_status()
         return {"ip": device_ip}
 

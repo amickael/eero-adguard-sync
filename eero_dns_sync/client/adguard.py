@@ -2,6 +2,8 @@ from dataclasses import asdict
 from typing import ClassVar
 from urllib.parse import urlparse
 
+from requests import HTTPError
+
 from eero_dns_sync.models import AdGuardClientDevice, AdGuardCredentialSet
 from eero_dns_sync.utils import BaseURLSession
 
@@ -12,7 +14,6 @@ class AdGuardClient:
         "ids",
         "name",
         "tags",
-        # "groups",
         "use_global_settings",
         "use_global_blocked_services",
     }
@@ -56,18 +57,23 @@ class AdGuardClient:
         for client in client_list:
             new_client = {}
             for key in self.model_fields:
-                # ``groups`` is only present on AdGuard builds that support client
-                # groups; default to an empty list so older servers don't error.
-                if key == "groups":
-                    new_client[key] = client.get("groups") or []
-                else:
-                    new_client[key] = client[key]
+                new_client[key] = client[key]
             clients.append(AdGuardClientDevice(**new_client, params=client))
         return clients
 
     def __perform_client_action(self, endpoint: str, payload: dict) -> dict:
-        resp = self.session.post(endpoint, json=payload)
-        resp.raise_for_status()
+        try:
+            resp = self.session.post(endpoint, json=payload)
+            resp.raise_for_status()
+        except HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.response.text
+            except AttributeError:
+                pass
+            raise RuntimeError(
+                f"AdGuard Home request to {endpoint} failed: {detail}"
+            ) from exc
         return payload
 
     def add_client_device(self, device: AdGuardClientDevice) -> dict:
@@ -89,68 +95,30 @@ class AdGuardClient:
         # (which carries the nested ``name`` object and version-specific keys that
         # make the server reject the body with HTTP 400).
 
-        # For update operations, we should follow the same pattern as add but
-        # include the device name at the top level as expected by the API
-        payload = device.request_payload
+        # /control/clients/update decodes ``data`` into a strict Client struct
+        # and expects the desired client state nested under a single ``data``
+        # key at the top level of the request body.
+        data = device.request_payload
 
         # Ensure the payload has a name field (some versions of AdGuard require this)
-        if "name" not in payload:
-            payload["name"] = device_name
+        if "name" not in data:
+            data["name"] = device_name
 
         # Validate that all fields are properly formatted to avoid 400 errors
-        for field in ["ids", "tags"]:
-            if payload.get(field) is None:
-                payload[field] = []
-            elif not isinstance(payload.get(field), list):
+        for field in ("ids", "tags"):
+            if data.get(field) is None:
+                data[field] = []
+            elif not isinstance(data.get(field), list):
                 # Convert single values to lists, but handle edge cases
-                if payload.get(field) == "":
-                    payload[field] = []
+                if data.get(field) == "":
+                    data[field] = []
                 else:
-                    payload[field] = [payload[field]]
+                    data[field] = [data[field]]
 
+        payload = {"name": device_name, "data": data}
         return self.__perform_client_action("control/clients/update", payload)
 
-    def get_groups(self) -> list[dict]:
-        """Return the raw AdGuard client groups (``id``/``name``/``comment``...).
 
-        Used by the sync handler to build a ``profile name -> group id`` map.
-        """
-        resp = self.session.get("control/groups")
-        resp.raise_for_status()
-        return resp.json().get("groups", [])
-
-    def create_group(self, name: str, comment: str = "") -> dict:
-        """Create a client group and return the created group object.
-
-        AdGuard rejects a duplicate name; callers are expected to consult
-        :meth:`get_groups` first so this is only called for a name that does
-        not yet exist.
-        """
-        payload = {"name": name, "comment": comment}
-        resp = self.session.post(
-            "control/groups",
-            json=payload,
-        )
-        resp.raise_for_status()
-        return resp.json()
-
-    def update_device_groups(
-        self, device_name: str, groups: list[int]
-    ) -> dict:
-        """Set the full group membership for a single client.
-
-        AdGuard replaces the client's group list wholesale, so callers pass the
-        complete desired set (existing groups merged with any newly mapped
-        profile group) rather than an incremental delta.
-        """
-        # Ensure we don't send None or invalid data that might cause AdGuard to reject the request
-        # if groups is None:
-        #     groups = []
-        # elif not isinstance(groups, list):
-        #     groups = [groups]
-
-        payload = {"name": device_name, "data": {"groups": groups}}
-        return self.__perform_client_action("control/clients/update", payload)
 
     def clear_clients(self):
         clients = self.get_clients()

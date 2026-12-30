@@ -14,6 +14,7 @@ from eero_dns_sync.client import (
     PiHoleClient,
 )
 from eero_dns_sync.models import (
+    PIHOLE_DEFAULT_GROUP,
     AdGuardClientDevice,
     AdGuardCredentialSet,
     DHCPClient,
@@ -43,19 +44,6 @@ def _merge_tags(*tag_lists: list[str]) -> list[str]:
     return merged
 
 
-def _merge_groups(*group_lists: list[int]) -> list[int]:
-    """Combine group-id lists, preserving first-seen order and removing
-    duplicates. Mirrors :func:`_merge_tags` for the native AdGuard group ids."""
-    merged: list[int] = []
-    seen: set[int] = set()
-    for groups in group_lists:
-        for group in groups:
-            if group not in seen:
-                seen.add(group)
-                merged.append(group)
-    return merged
-
-
 def _normalise_tags(tags: list[str]) -> list[str]:
     """Normalise a tag list to a de-duplicated, sorted list for comparison."""
     return sorted({tag for tag in tags if tag})
@@ -82,13 +70,12 @@ def _normalise_ids(device: AdGuardClientDevice) -> list[str]:
 def _state_signature(device: AdGuardClientDevice) -> dict:
     """Return the serialisable PATCH payload with order-independent tags.
 
-    ``tags`` and ``groups`` are normalised to a canonical form so the no-op skip
-    is robust to list ordering: a device whose membership is identical to what
-    AdGuard already holds (only reordered) is not re-PATCHed.
+    ``tags`` are normalised to a canonical form so the no-op skip is robust to
+    list ordering: a device whose membership is identical to what AdGuard
+    already holds (only reordered) is not re-PATCHed.
     """
     signature = device.update_dict
     signature["tags"] = _normalise_tags(device.tags)
-    # signature["groups"] = sorted(device.groups)
     # ``ids`` are normalised the same way on both sides so a MAC stored in
     # canonical form by AdGuard doesn't differ from the normalised form the
     # desired device carries -- the same normaliser the diff uses to match them.
@@ -102,8 +89,8 @@ def _state_unchanged(
     """Return True when the desired AdGuard state equals the current one.
 
     ``params`` is carried over from the current device, so the only fields that
-    can change after a tag/group merge are ``tags`` and ``groups``; ids and name
-    are compared as well so the skip stays conservative.
+    can change after a tag merge are ``tags``; ids and name are compared as
+    well so the skip stays conservative.
     """
     return _state_signature(desired) == _state_signature(current)
 
@@ -172,14 +159,11 @@ class EeroAdGuardSyncHandler:
             duplicate_devices = []
             for eero_device in bar:
                 new_device = AdGuardClientDevice.from_dhcp_client(eero_device)
-                # Q4 (sync groups): a newly created device starts with no groups,
-                # so its group membership is exactly the resolved profile group.
-                new_device.groups = _merge_groups(
-                    new_device.groups,
-                    [group_map[eero_device.profile]]
-                    if eero_device.profile in group_map
-                    else [],
-                )
+                # Eero's profile (e.g. "Iot") cannot become an AdGuard tag: AdGuard
+                # Home has no client groups and only accepts its fixed tag vocabulary
+                # (see ALLOWED_TAGS). Sending ``profile:<name>`` tags triggers
+                # HTTP 400 "invalid tag", so drop unknown tags before adding.
+                new_device.tags = new_device.filter_tags
                 try:
                     self.adguard_client.add_client_device(new_device)
                 except HTTPError as e:
@@ -220,39 +204,35 @@ class EeroAdGuardSyncHandler:
             for adguard_device, eero_device in bar:
                 new_device = AdGuardClientDevice.from_dhcp_client(eero_device)
                 new_device.params = adguard_device.instance.params
-                adguard_group_id = group_map.get(eero_device.profile)
                 # Q1a (keep-all-tags): when enabled, merge the user-assigned
                 # AdGuard tags already stored on the device with the
-                # Eero-derived tag instead of clobbering them. Without this the
+                # Eero-derived tags instead of clobbering them. Without this the
                 # single Eero ``standard_device_type`` tag would overwrite every
                 # tag the user had assigned in the AdGuard UI.
                 if keep_tags:
                     new_device.tags = _merge_tags(
                         adguard_device.tags, eero_device.tags
                     )
-                # Q4 (sync groups): fold the resolved profile group into the
-                # device's existing AdGuard groups so a sync never clobbers the
-                # groups the user already assigned in the UI. Starting from the
-                # existing list means an already-settled device is a no-op.
-                # new_device.groups = _merge_groups(
-                #     adguard_device.instance.groups,
-                #     [adguard_group_id] if adguard_group_id is not None else [],
-                # )
+                # Eero's profile (e.g. "Iot") cannot become an AdGuard tag: AdGuard
+                # Home has no client groups and only accepts its fixed tag
+                # vocabulary (see ALLOWED_TAGS). Sending ``profile:<name>`` tags
+                # triggers HTTP 400 "invalid tag", so drop every tag AdGuard does
+                # not know about before PATCHing -- profile membership is
+                # intentionally not stored on AdGuard clients.
+                new_device.tags = new_device.filter_tags
                 # Keep the carried-over ``params`` in lockstep with the top-level
                 # fields: the no-op signature compares ``params`` on the current
                 # device against the merged top-level fields on the desired one,
-                # so an out-of-date ``params`` (e.g. stale ``groups``/``tags``)
+                # so an out-of-date ``params`` (e.g. stale ``tags``)
                 # would force a spurious PATCH.
                 new_device.params = {
                     **adguard_device.instance.params,
                     "tags": new_device.tags,
-                    # "groups": new_device.groups,
-                    "profile": adguard_device.instance.params.get("profile"),
                 }
                 # Q2 (no-op-skip): avoid a PATCH when the device's desired
                 # state is already identical to what AdGuard holds. ``params``
                 # is carried over from the current device, so only the merged
-                # tags and resolved groups can differ here.
+                # tags can differ here.
                 if skip_unchanged and _state_unchanged(
                     new_device, adguard_device.instance
                 ):
@@ -278,52 +258,14 @@ class EeroAdGuardSyncHandler:
                 self.adguard_client.remove_client_device(device.nickname)
 
     def resolve_groups(self, devices: list[DHCPClient]) -> dict[str, int]:
-        """Ensure a native AdGuard client group exists for every Eero profile.
-
-        Returns the ``profile name -> group id`` map. A group is created only
-        when the profile name is not already present in AdGuard, so a re-run
-        never issues a duplicate ``create_group`` call (AdGuard rejects
-        duplicate names). Each device's ``groups`` list is stamped with the
-        resolved id (deduplicated), so the subsequent create/update writes carry
-        it. Devices whose ``profile`` is ``None`` are skipped: they carry no
-        group and keep whatever membership AdGuard already holds.
-
-        AdGuard builds without the client-groups feature expose no
-        ``/control/groups`` endpoint, so a 404 there means group sync is simply
-        unavailable (not a transient error): we warn once and return an empty
-        map so the sync continues and the Eero profile still reaches AdGuard via
-        the client ``tags``/labels. Any other HTTP status propagates unchanged.
+        """AdGuard Home has no native client groups (no ``/control/groups``
+        endpoint exists) and its fixed client-tag vocabulary cannot represent
+        an Eero profile either, so profile membership is simply not stored on
+        AdGuard clients. This stub keeps the handler's shape (the Pi-hole
+        handler has a real ``resolve_groups``) and always returns an empty map
+        so every ``group_map`` lookup downstream is a harmless no-op.
         """
-        try:
-            groups = self.adguard_client.get_groups()
-        except HTTPError as e:
-            # A 404 on /control/groups is not a transient error: it means this
-            # AdGuard build has no client-groups feature (pre-0.101.0, or a
-            # build with the feature off). Group sync is simply unavailable, so
-            # warn once and continue -- the Eero profile still reaches AdGuard
-            # through the client tags/labels (see EeroClientDevice.resolved_tags).
-            # Any other HTTP status is a real failure and must propagate.
-            if e.response.status_code != 404:
-                raise
-            click.secho(
-                "AdGuard has no client groups (/control/groups not found); "
-                "skipping group sync. Eero profiles are still written to "
-                "device tags/labels.",
-                fg="yellow",
-            )
-            return {}
-        group_by_name = {g["name"]: g["id"] for g in groups}
-        for device in devices:
-            profile = device.profile
-            if not profile:
-                continue
-            if profile not in group_by_name:
-                created = self.adguard_client.create_group(profile)
-                group_by_name[profile] = created["id"]
-            group_id = group_by_name[profile]
-            if group_id not in device.groups:
-                device.groups = [*device.groups, group_id]
-        return group_by_name
+        return {}
 
     def sync(
         self,
@@ -359,11 +301,10 @@ class EeroAdGuardSyncHandler:
         adguard_table = DHCPClientTable(adguard_clients)
 
         dhcp_diff = adguard_table.compare(eero_table)
-        # Q4 (sync groups): resolve every Eero profile onto a native AdGuard
-        # client group once, up front, so a single get_groups() call seeds the
-        # whole run and any missing profile group is created before it is
-        # referenced. When disabled the map is empty, so the per-device merge
-        # below is a no-op and existing group membership is left untouched.
+        # Q4 (sync groups): AdGuard has no client groups and its fixed tag
+        # vocabulary cannot represent an Eero profile, so profile membership is
+        # not synced to AdGuard at all. ``sync_groups`` stays a no-op for this
+        # backend (the Pi-hole handler maps profiles onto native groups).
         group_map = {}
         if sync_groups:
             group_map = self.resolve_groups(eero_clients + adguard_clients)
@@ -377,6 +318,24 @@ class EeroAdGuardSyncHandler:
         self.create(dhcp_diff, group_map=group_map)
         if delete:
             self.delete(dhcp_diff)
+
+
+def _normalise_pihole_ip(device: PiHoleClientDevice) -> str | None:
+    """Canonical string form of a Pi-hole client's key for the IP-keyed diff.
+
+    Pi-hole returns the address as a raw string (``client`` / ``ip`` /
+    prefixed ``id`` depending on the release); the Eero side keys on
+    ``ipaddress``'s compressed form, so parse-and-compress here to make both
+    sides comparable (e.g. an IPv6 address returned in expanded form still
+    matches). ``None`` is returned for rows not keyed by a parseable IP --
+    Pi-hole v7 also keys clients by MAC or hostname -- so callers can skip
+    them: such rows can never match a DHCP lease and are often managed by
+    hand, so the sync leaves them alone entirely.
+    """
+    try:
+        return str(device.ip_address.compressed)
+    except ValueError:
+        return None
 
 
 class EeroPiHoleSyncHandler:
@@ -499,12 +458,23 @@ class EeroPiHoleSyncHandler:
         for client in eero_clients:
             for interface in client.ip_interfaces:
                 eero_by_ip[interface.ip.compressed] = client
-        pihole_by_ip = {c.params["client"]: c for c in pihole_clients}
+        # Key on the device's own ``ip`` field -- the identifier the client
+        # layer extracts from Pi-hole's response (v7 keeps it in ``client``,
+        # v6 in a prefixed ``id``, older builds in ``ip``). Rows not keyed by
+        # a parseable IP (Pi-hole v7 also keys clients by MAC or hostname)
+        # are skipped: they can never match a DHCP lease and are often
+        # managed by hand, so they are neither reconciled nor deleted.
+        pihole_by_ip = {}
+        for client in pihole_clients:
+            key = _normalise_pihole_ip(client)
+            if key is None:
+                continue
+            pihole_by_ip[key] = client
         eero_ips = set(eero_by_ip)
         pihole_ips = set(pihole_by_ip)
 
         click.secho(f"IPs to create in Pi-hole: {len(eero_ips - pihole_ips)}", fg="blue")
-        click.secho(f"IPs to update in Pi-hole: {len(eero_ips & pihole_ips)}", fg="blue")
+        click.secho(f"IPs to reconcile in Pi-hole (already known): {len(eero_ips & pihole_ips)}", fg="blue")
         click.secho(f"IPs to delete from Pi-hole: {len(pihole_ips - eero_ips)}", fg="blue")
 
         # Create: Eero IPs Pi-hole does not know about.
@@ -515,25 +485,64 @@ class EeroPiHoleSyncHandler:
             self.pihole_client.add_client_device(device)
 
         # Update: Eero IPs Pi-hole already knows -- reconcile group membership.
+        skipped = 0
         for ip in sorted(eero_ips & pihole_ips):
-            click.secho(f"Updating Pi-hole client for IP: {ip} for device '{eero_by_ip[ip].nickname}'", fg="yellow")
             dhcp_client = eero_by_ip[ip]
             current = pihole_by_ip[ip]
             device = PiHoleClientDevice.from_dhcp_client(dhcp_client)
+            # ``from_dhcp_client`` defaults the device's identity to the Eero
+            # device's *first* interface (usually its IPv4), but this loop
+            # reconciles one Pi-hole client per interface IP. Without pinning
+            # ``device.ip`` to the loop IP, every IPv6 entry's update was
+            # written to the IPv4 client -- the IPv6 entry's group change then
+            # never stuck and was re-attempted on every sync.
+            device.ip = ip
             # Preserve the name Pi-hole already resolved and carry its raw state
             # so reconcile only touches group membership.
             device.name = current.name or device.name
             device.params = dict(current.params)
-            current_groups = {int(g) for g in current.groups}
-            if skip_unchanged and set(device.groups) == current_groups:
+            # Pi-hole reports every client as a member of its implicit default
+            # group (id 0), which this sync never assigns or manages, so ignore
+            # it on both sides of the no-op comparison. Without this a settled
+            # client looks changed on every run (the live set carries 0, the
+            # Eero-derived desired set never does) and is re-written each sync.
+            current_groups = {
+                int(g) for g in current.groups if int(g) != PIHOLE_DEFAULT_GROUP
+            }
+            desired_groups = {
+                int(g) for g in device.groups if int(g) != PIHOLE_DEFAULT_GROUP
+            }
+            if skip_unchanged and desired_groups == current_groups:
+                skipped += 1
                 continue
+            # Only log "Updating" for clients that will actually be written, so
+            # a skipped client cannot be mistaken for a forced update.
+            click.secho(
+                f"Updating Pi-hole client for IP: {ip} for device '{dhcp_client.nickname}'",
+                fg="yellow",
+            )
             self.pihole_client.update_client_device(device.name, device)
+        if skip_unchanged and skipped:
+            click.secho(
+                f"Skipped {skipped} unchanged client(s), no update needed",
+                fg="cyan",
+            )
 
         # Delete: Pi-hole IPs that left the Eero DHCP list.
         if delete:
             for ip in sorted(pihole_ips - eero_ips):
                 click.secho(f"Deleting Pi-hole client for IP: {ip}", fg="red")
                 self.pihole_client.remove_client_device(ip)
+
+
+def _env_flag(name: str) -> bool:
+    """Interpret an EAG_* boolean environment variable (e.g. ``EAG_DELETE``).
+
+    Accepts the usual truthy spellings (``1`` / ``true`` / ``yes`` / ``on``);
+    anything else -- including an unset variable -- is false, so a typo in the
+    value degrades to "off" rather than enabling a destructive option.
+    """
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _normalise_target(target: str | None) -> list[str]:
@@ -619,6 +628,10 @@ def run_sync(
     pihole_password = pihole_password or os.environ.get("EAG_PIHOLE_PASS")
     eero_cookie = eero_cookie or os.environ.get("EAG_EERO_COOKIE")
     network = network or os.environ.get("EAG_NETWORK")
+    # EAG_DELETE is the unattended twin of the `sync` command's ``--delete``
+    # flag: the `run` loop and cron containers configure everything through
+    # env vars, and this lets them prune clients that left the Eero DHCP list.
+    delete = delete or _env_flag("EAG_DELETE")
 
     eero_client = _authenticate_eero(eero_user, eero_cookie)
     backends = _normalise_target(target)
@@ -754,7 +767,8 @@ def run_sync(
     "-d",
     is_flag=True,
     default=False,
-    help="Delete AdGuard clients not found in Eero DHCP list",
+    help="Delete clients not found in the Eero DHCP list (per --target; ignored "
+    "with --overwrite). Also EAG_DELETE.",
 )
 @click.option(
     "--confirm",
@@ -794,7 +808,8 @@ def run_sync(
 @click.option(
     "--sync-groups/--no-sync-groups",
     default=True,
-    help="Map each Eero profile to a native AdGuard client group (default: on)",
+    help="Sync Eero profiles onto DNS-backend groups (AdGuard does not store "
+    "profiles; Pi-hole creates a native group per profile) (default: on)",
 )
 @click.option(
     "--target",
@@ -874,7 +889,7 @@ def sync(
         # The cookie is logged to stderr so stdout stays clean, parseable JSON.
         click.echo(f"Eero cookie value: {eero_client.session.cookie}", err=True)
         account = eero_client.account()
-        # click.echo(json.dumps(account, indent=2, default=str))
+        click.echo(json.dumps(account, indent=2, default=str))
         sys.exit(0)
 
     run_sync(

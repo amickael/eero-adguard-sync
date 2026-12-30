@@ -244,6 +244,24 @@ def _fake_eero_with_ip(ip="192.168.1.10", profile="Iot"):
     return client
 
 
+def _fake_eero_with_ips(ips, profile="Iot"):
+    """Like ``_fake_eero_with_ip`` but for a multi-homed device (IPv4 + IPv6)."""
+    from eero_dns_sync.models import EeroClientDevice
+
+    client = _FakeEeroClient()
+    client._devices = [
+        EeroClientDevice(
+            ips=list(ips),
+            mac="aa:bb:cc:dd:ee:ff",
+            nickname="MyPhone",
+            device_type="phone",
+            profile=profile,
+        )
+    ]
+    client.get_clients = lambda network=None: list(client._devices)
+    return client
+
+
 def _pihole_device(ip="192.168.1.10", groups=None, name="MyPhone"):
     from eero_dns_sync.models import PiHoleClientDevice
 
@@ -303,6 +321,146 @@ def test_pihole_delete_removes_orphan_client():
     handler.sync(delete=True)
 
     assert pihole.removes == ["192.168.1.99"]
+
+
+def test_pihole_noop_when_default_group_reported(capsys):
+    # Pi-hole reports every client as a member of its implicit default group
+    # (id 0). The Eero-derived desired group set never contains 0, so the no-op
+    # comparison must ignore it -- otherwise every settled client looks changed
+    # and is re-written on every single sync.
+    eero = _fake_eero_with_ip()
+    pihole = _FakePiHoleClient(
+        clients=[_pihole_device(groups=[0, 10])],
+        groups=[{"id": 10, "name": "Iot"}],
+    )
+    handler = EeroPiHoleSyncHandler(eero, pihole, network="Home")
+
+    handler.sync()
+
+    assert pihole.adds == []
+    assert pihole.updates == []
+    assert pihole.created_groups == []
+    # A skipped client must not log an "Updating ..." line, and the skip must
+    # be visible so a quiet run is distinguishable from a forced update.
+    out = capsys.readouterr().out
+    assert "Updating Pi-hole client" not in out
+    assert "Skipped 1 unchanged client(s)" in out
+
+
+def test_pihole_update_fires_when_groups_actually_differ():
+    # The client only carries the implicit default group (0) while the Eero
+    # profile maps to group 10 -- a genuine difference the skip must not
+    # swallow.
+    eero = _fake_eero_with_ip()
+    pihole = _FakePiHoleClient(
+        clients=[_pihole_device(groups=[0])],
+        groups=[{"id": 10, "name": "Iot"}],
+    )
+    handler = EeroPiHoleSyncHandler(eero, pihole, network="Home")
+
+    handler.sync()
+
+    assert len(pihole.updates) == 1
+    updated_name, updated = pihole.updates[0]
+    assert updated_name == "MyPhone"
+    assert updated.ip == "192.168.1.10"
+    assert 10 in updated.groups
+
+
+def test_pihole_update_targets_the_ip_being_reconciled():
+    # A multi-homed device (IPv4 + IPv6) has one Pi-hole client per interface
+    # IP, so the update for a given IP must write to THAT IP. Without pinning
+    # ``device.ip`` to the loop IP, ``from_dhcp_client`` left it on the device's
+    # first interface and every IPv6 entry's update was silently written to
+    # the IPv4 client -- the IPv6 group change then never stuck and was
+    # re-attempted on every sync.
+    eero = _fake_eero_with_ips(["192.168.1.10", "fd00::10"])
+    pihole = _FakePiHoleClient(
+        clients=[
+            _pihole_device(ip="192.168.1.10", groups=[0]),
+            _pihole_device(ip="fd00::10", groups=[0]),
+        ],
+        groups=[{"id": 10, "name": "Iot"}],
+    )
+    handler = EeroPiHoleSyncHandler(eero, pihole, network="Home")
+
+    handler.sync()
+
+    # Both entries genuinely differ (the "Iot" group is missing), so both are
+    # updated -- and each update must target the IP it is reconciling.
+    assert len(pihole.updates) == 2
+    assert sorted(d.ip for _, d in pihole.updates) == ["192.168.1.10", "fd00::10"]
+    assert all(10 in d.groups for _, d in pihole.updates)
+
+
+def test_pihole_sync_leaves_non_ip_clients_alone():
+    # Pi-hole v7 keys some clients by MAC (or hostname) rather than IP. Those
+    # rows can never match a DHCP-lease IP and are often managed by hand, so
+    # the sync must neither reconcile nor delete them.
+    eero = _fake_eero_with_ip()
+    pihole = _FakePiHoleClient(
+        clients=[
+            _pihole_device(ip="192.168.1.10", groups=[10]),
+            _pihole_device(ip="D0:46:0C:C5:44", groups=[10], name="HandAdded"),
+            _pihole_device(ip="192.168.1.99", name="Stale"),
+        ],
+        groups=[{"id": 10, "name": "Iot"}],
+    )
+    handler = EeroPiHoleSyncHandler(eero, pihole, network="Home")
+
+    handler.sync(delete=True)
+
+    # Only the stale IP-keyed row was deleted; the MAC-keyed row was neither
+    # deleted nor updated, and the settled IP row produced no write either.
+    assert pihole.removes == ["192.168.1.99"]
+    assert pihole.updates == []
+    assert pihole.adds == []
+
+
+class _RecordingPiHoleHandler:
+    """Records the arguments ``run_sync`` passes to ``handler.sync``."""
+
+    def __init__(self, eero, pihole, network=None):
+        self.eero = eero
+        self.pihole = pihole
+        self.network = network
+        self.calls = []
+
+    def sync(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+
+
+def test_run_sync_resolves_delete_flag_from_env(monkeypatch):
+    # EAG_DELETE=true must reach the handler so an unattended container (which
+    # runs `run`, not the interactive `sync` command) can prune clients that
+    # left the Eero DHCP list.
+    monkeypatch.setenv("EAG_EERO_COOKIE", "cookie-value")
+    monkeypatch.setenv("EAG_PIHOLE_HOST", "http://10.0.0.2")
+    monkeypatch.setenv("EAG_PIHOLE_AUTH", "token")
+    monkeypatch.setenv("EAG_NETWORK", "Home")
+    monkeypatch.setenv("EAG_DELETE", "true")
+    monkeypatch.delenv("EAG_TARGET", raising=False)
+    monkeypatch.delenv("EAG_ADGUARD_HOST", raising=False)
+
+    monkeypatch.setattr(
+        syncmod, "EeroClient", lambda cookie=None: _FakeEeroClient(cookie)
+    )
+    monkeypatch.setattr(syncmod, "PiHoleClient", lambda *a, **k: object())
+    handlers = []
+
+    def handler_factory(eero, pihole, network=None):
+        handler = _RecordingPiHoleHandler(eero, pihole, network=network)
+        handlers.append(handler)
+        return handler
+
+    monkeypatch.setattr(syncmod, "EeroPiHoleSyncHandler", handler_factory)
+
+    run_sync(target="pihole", assume_yes=True)
+
+    assert handlers, "Pi-hole handler was never built"
+    args, _kwargs = handlers[0].calls[0]
+    # run_sync passes delete positionally as the first argument.
+    assert args[0] is True
 
 
 if __name__ == "__main__":

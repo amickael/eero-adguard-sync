@@ -5,6 +5,36 @@ import macaddress
 
 from eero_dns_sync.models.dhcp import DHCPClient, DHCPClientDevice
 
+# AdGuard Home only accepts these client tags (see internal/client/storage.go).
+# Any other tag (e.g., Eero profile names like "Iot") is rejected with
+# HTTP 400 "invalid tag: %q". Filter tags here so the wire payload always contains
+# only tags AdGuard knows about.
+ALLOWED_TAGS = frozenset({
+    "device_audio",
+    "device_camera",
+    "device_gameconsole",
+    "device_laptop",
+    "device_nas",
+    "device_other",
+    "device_pc",
+    "device_phone",
+    "device_printer",
+    "device_securityalarm",
+    "device_tablet",
+    "device_tv",
+
+    "os_android",
+    "os_ios",
+    "os_linux",
+    "os_macos",
+    "os_other",
+    "os_windows",
+
+    "user_admin",
+    "user_child",
+    "user_regular",
+})
+
 
 @dataclass
 class AdGuardClientDevice(DHCPClientDevice):
@@ -13,10 +43,6 @@ class AdGuardClientDevice(DHCPClientDevice):
     tags: list[str]
     use_global_settings: bool = True
     use_global_blocked_services: bool = True
-    # Native AdGuard client group ids this device belongs to. Populated from the
-    # Eero profile via the sync handler's profile -> group mapping. Empty by
-    # default so a device with no profile keeps whatever groups AdGuard holds.
-    # groups: list[int] = field(default_factory=list)
     params: dict = field(default_factory=dict)
 
     @property
@@ -37,17 +63,21 @@ class AdGuardClientDevice(DHCPClientDevice):
         back from the server (which also nests ``name`` and may hold
         version-specific keys), so it must never be sent. This returns only the
         fields AdGuard's request schema accepts, built from the model's own typed
-        fields: ``ids``, ``name``, ``tags``, ``groups``, and the two
-        ``use_global_*`` switches.
+        fields: ``ids``, ``name``, ``tags``, ``use_global_settings``,
+        ``use_global_blocked_services``.
         """
         return {
             "ids": self.ids,
             "name": self.name,
-            "tags": self.tags,
-            # "groups": self.groups,
+            "tags": [tag for tag in self.tags if tag in ALLOWED_TAGS],
             "use_global_settings": self.use_global_settings,
             "use_global_blocked_services": self.use_global_blocked_services,
         }
+
+    @property
+    def filter_tags(self) -> list[str]:
+        """Return ``tags`` limited to AdGuard's allowed client tags."""
+        return [tag for tag in self.tags if tag in ALLOWED_TAGS]
 
     @classmethod
     def merge_tags(cls, *tag_lists: list[str]) -> list[str]:
@@ -97,7 +127,6 @@ class AdGuardClientDevice(DHCPClientDevice):
             ids=list(dhcp_client.identifiers),
             name=dhcp_client.nickname,
             tags=list(dhcp_client.tags),
-            # groups=list(dhcp_client.groups),
             params=dict(dhcp_client.instance.params)
             if getattr(dhcp_client.instance, "params", None)
             else {},
@@ -111,5 +140,4 @@ class AdGuardClientDevice(DHCPClientDevice):
             instance=self,
             tags=self.tags,
             profile=self.params.get("profile"),
-            # groups=self.groups,
         )

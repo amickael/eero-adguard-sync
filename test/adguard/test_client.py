@@ -2,8 +2,9 @@
 Tests for AdGuard client functionality.
 """
 
+from unittest.mock import ANY, patch
+
 import pytest
-from unittest.mock import patch, ANY
 
 from eero_dns_sync.client.adguard import AdGuardClient
 from eero_dns_sync.models import AdGuardClientDevice
@@ -23,7 +24,6 @@ def test_adguard_update_client_device_fixes_400_errors():
         ids=["00:11:22:33:44:55"],
         name="MyPhone",
         tags=["device_phone"],
-        groups=[10],
         use_global_settings=True,
         use_global_blocked_services=True,
         params={
@@ -32,7 +32,6 @@ def test_adguard_update_client_device_fixes_400_errors():
             "ids": ["00:11:22:33:44:55"],
             "name": {"name": "MyPhone", "override": False},  # Nested name object - causes 400 errors
             "tags": ["device_phone"],
-            "groups": [10],
             "use_global_settings": True,
             "use_global_blocked_services": True,
         }
@@ -45,7 +44,7 @@ def test_adguard_update_client_device_fixes_400_errors():
         mock_session.post.return_value.raise_for_status.return_value = None
         
         # Call update_client_device (this is the method that was fixed)
-        result = client.update_client_device("MyPhone", device)
+        client.update_client_device("MyPhone", device)
         
         # Verify that post was called with correct endpoint
         mock_session.post.assert_called_once_with("control/clients/update", json=ANY)
@@ -61,7 +60,7 @@ def test_adguard_update_client_device_fixes_400_errors():
         # Verify clean fields are present (these are the ones that should be sent)
         assert data["name"] == "MyPhone"
         assert data["tags"] == ["device_phone"]
-        assert data["groups"] == [10]
+        assert "groups" not in data
         assert data["use_global_settings"] is True
         assert data["use_global_blocked_services"] is True
         
@@ -82,7 +81,6 @@ def test_adguard_add_client_device_payload():
         ids=["00:11:22:33:44:55"],
         name="MyPhone",
         tags=["device_phone"],
-        groups=[10],
         use_global_settings=True,
         use_global_blocked_services=True,
         params={
@@ -91,7 +89,6 @@ def test_adguard_add_client_device_payload():
             "ids": ["00:11:22:33:44:55"],
             "name": {"name": "MyPhone", "override": False},
             "tags": ["device_phone"],
-            "groups": [10],
         }
     )
     
@@ -101,7 +98,7 @@ def test_adguard_add_client_device_payload():
         mock_session.post.return_value.raise_for_status.return_value = None
         
         # Call add_client_device
-        result = client.add_client_device(device)
+        client.add_client_device(device)
         
         # Verify that post was called with correct endpoint
         mock_session.post.assert_called_once_with("control/clients/add", json=ANY)
@@ -113,7 +110,7 @@ def test_adguard_add_client_device_payload():
         # Verify clean fields are present (params should be stripped out for add)
         assert payload["name"] == "MyPhone"
         assert payload["tags"] == ["device_phone"]
-        assert payload["groups"] == [10]
+        assert "groups" not in payload
         assert payload["use_global_settings"] is True
         assert payload["use_global_blocked_services"] is True
         

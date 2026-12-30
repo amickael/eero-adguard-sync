@@ -5,6 +5,12 @@ from dataclasses import dataclass, field
 
 from eero_dns_sync.models.dhcp import DHCPClient, DHCPClientDevice
 
+# Pi-hole's implicit "default group" id. Pi-hole reports every client as a
+# member of this group and the membership can neither be assigned nor removed
+# through the API, so any live-vs-desired group comparison must ignore it --
+# counting it makes every settled client look perpetually changed.
+PIHOLE_DEFAULT_GROUP: int = 0
+
 
 @dataclass
 class PiHoleClientDevice(DHCPClientDevice):

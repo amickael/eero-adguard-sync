@@ -1,2 +1,3 @@
+from .client_device import PIHOLE_DEFAULT_GROUP as PIHOLE_DEFAULT_GROUP
 from .client_device import PiHoleClientDevice as PiHoleClientDevice
 from .credential_set import PiHoleCredentialSet as PiHoleCredentialSet

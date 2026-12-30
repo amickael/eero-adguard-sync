@@ -18,8 +18,15 @@ def test_apply_env_defaults_fills_missing_from_env(monkeypatch):
 
 
 def test_apply_env_defaults_flags_take_precedence(monkeypatch):
+    # Explicit flags win over any environment value...
     monkeypatch.setenv("EAG_ADGUARD_HOST", "10.0.0.1")
     monkeypatch.setenv("EAG_ADGUARD_USER", "env-user")
+    # ...and a flag that was not passed resolves to None only when the
+    # variable is truly absent, so scrub anything inherited from the caller's
+    # shell -- a shell that sourced the project's .env otherwise leaks the
+    # real credentials into this assertion.
+    monkeypatch.delenv("EAG_ADGUARD_PASS", raising=False)
+    monkeypatch.delenv("EAG_EERO_COOKIE", raising=False)
     host, user, password, cookie = apply_env_defaults(
         "192.168.1.1", "flag-user", None, None
     )

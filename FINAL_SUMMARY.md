@@ -32,7 +32,7 @@ I have successfully fixed the `404 Not Found` errors in `eero_dns_sync` for Pi-h
 
 ## Note on AdGuard Issues
 
-The error messages about AdGuard (`/control/groups not found` and `400 Bad Request`) are separate issues unrelated to the Pi-hole v6 authentication fixes. These represent a different component of the system that requires independent investigation and resolution.
+The AdGuard-side `400 Bad Request` errors are also fixed. AdGuard Home has no client groups and a hard-coded client-tag vocabulary (only `device_*`, `os_*`, `user_*` tags), so Eero profile names like ``profile:Iot`` can never be stored as AdGuard client tags (the server rejects anything else with ``invalid tag: %q``). The sync now filters client tags through that vocabulary before every add/update (`ALLOWED_TAGS` in `eero_dns_sync/models/adguard/client_device.py`): profile membership is intentionally not written to AdGuard, and the previously endless update loop (unstorable tags in the desired state) is gone. Pi-hole remains the backend that maps Eero profiles onto native groups.
 
 ## Technical Details:
 

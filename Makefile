@@ -65,6 +65,9 @@ lint: ## Lint the project with ruff
 format: ## Auto-fix and lint with ruff
 	$(PYTHON) -m ruff check --fix .
 
+format-unsafe: ## Auto-fix and lint with ruff without safety checks
+	$(PYTHON) -m ruff check --fix --unsafe-fixes .
+
 fmt: format ## Alias for format
 
 test: ## Run the test suite with pytest

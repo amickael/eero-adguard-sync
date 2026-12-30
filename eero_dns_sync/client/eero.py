@@ -3,7 +3,6 @@ from __future__ import annotations
 import os
 from typing import ClassVar
 
-import click
 import eero
 
 from eero_dns_sync.models import EeroClientDevice, EeroNetworkDevice

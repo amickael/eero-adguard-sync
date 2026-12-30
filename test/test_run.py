@@ -136,3 +136,16 @@ def test_run_mode_once_env_forces_single_pass(monkeypatch):
     result = CliRunner().invoke(run, [])
     assert result.exit_code == 0, result.output
     assert len(passes) == 1
+
+
+def test_run_once_passes_delete_to_run_sync(monkeypatch):
+    # `run --once --delete` forwards the prune flag into run_sync so a one-shot
+    # container pass can remove clients that left the Eero DHCP list.
+    calls = []
+    monkeypatch.setattr(run_mod, "run_sync", lambda **kwargs: calls.append(kwargs))
+    monkeypatch.setattr(run_mod, "load_env", lambda: None)
+
+    result = CliRunner().invoke(run, ["--once", "--delete"])
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    assert calls[0]["delete"] is True
