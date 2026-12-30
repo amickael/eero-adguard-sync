@@ -15,9 +15,9 @@ ad-blocker.
 ## Roadmap
 
 - **AdGuard Home** — supported (inherited from upstream).
-- **Pi-hole** — planned. The sync layer will learn to push the same Eero DHCP
-  client list to a [Pi-hole](https://pi-hole.net/) instance, in addition to
-  AdGuard Home.
+- **Pi-hole** — supported. The sync layer pushes the same Eero DHCP client
+  list to a [Pi-hole](https://pi-hole.net/) instance, in addition to AdGuard
+  Home, and maps Eero profiles onto native Pi-hole groups.
 
 ## Syncing with upstream
 
