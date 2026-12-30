@@ -47,7 +47,7 @@ RUN chmod +x /usr/src/app/entrypoint.sh /usr/src/app/sync.sh
 ENV EAG_MODE=loop \
     EAG_INTERVAL=3600 \
     EAG_TARGET=adguard \
-    EAG_CRON_SCHEDULE=0 0 * * *
+    EAG_CRON_SCHEDULE="0 0 * * *"
 
 ENTRYPOINT ["/usr/src/app/entrypoint.sh"]
 CMD ["run"]
