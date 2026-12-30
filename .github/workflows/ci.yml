@@ -1,16 +1,16 @@
 # Continuous integration for eero-dns-sync.
 #
-# Runs on every push to master and on pull requests so the rename / feature
+# Runs on every push to main and on pull requests so the rename / feature
 # work is gated by the test suite and a clean image build before merge.
 #
 # This is deliberately separate from `python-publish.yml`, which only runs when a
 # GitHub release is published. See that workflow for the PyPI + Docker Hub
 # publish steps.
 #
-# Dependencies are declared in pyproject.toml and installed from the
-# committed, pinned lock files (requirements*.lock) via the Makefile, so CI
-# and a local `make install-dev` build the exact same environment. `make
-# lock` re-pins the lock files from pyproject.toml.
+# Dependencies are installed from the committed, pinned lock files
+# (requirements*.lock) via the Makefile, so CI and a local `make install-dev`
+# build the exact same environment. `make lock` re-pins the lock files from
+# the requirements*.txt inputs.
 #
 # For more information see:
 # https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
@@ -19,9 +19,9 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [main]
   pull_request:
-    branches: [master]
+    branches: [main]
 
 permissions:
   contents: read
@@ -72,7 +72,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
 
       # Build the canonical source-built image. Its context MUST be the
-      # repository root so `COPY . .` can see the package, requirements.lock,
+      # repository root so `COPY . .` can see the package, requirements.txt,
       # VERSION, and the docker/ helpers it copies in.
       - name: Build image
         run: docker build -t eero-dns-sync:ci .
