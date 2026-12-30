@@ -1,0 +1,78 @@
+# Continuous integration for eero-dns-sync.
+#
+# Runs on every push to main and on pull requests so the rename / feature
+# work is gated by the test suite and a clean image build before merge.
+#
+# This is deliberately separate from `python-publish.yml`, which only runs when a
+# GitHub release is published. See that workflow for the PyPI + Docker Hub
+# publish steps.
+#
+# Dependencies are installed from the committed, pinned lock files
+# (requirements*.lock) via the Makefile, so CI and a local `make install-dev`
+# build the exact same environment. `make lock` re-pins the lock files from
+# the requirements*.txt inputs.
+#
+# For more information see:
+# https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Lint and test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The image ships on 3.12; the package supports 3.12+.
+        python-version: ['3.12', '3.13']
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # 7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          # Key the pip cache on the lock files the install actually uses.
+          # The default pattern only hashes **/requirements.txt, which would
+          # miss changes to the committed .lock files.
+          cache-dependency-path: |
+            requirements.lock
+            requirements-dev.lock
+
+      # make install-dev upgrades pip and installs the package in editable
+      # mode plus the pinned dev dependencies from requirements-dev.lock.
+      - name: Install dependencies
+        run: make install-dev
+
+      - name: Lint (ruff)
+        run: make lint
+
+      - name: Test (pytest)
+        run: make test
+
+  docker:
+    name: Build Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
+
+      # Build the canonical source-built image. Its context MUST be the
+      # repository root so `COPY . .` can see the package, requirements.txt,
+      # VERSION, and the docker/ helpers it copies in.
+      - name: Build image
+        run: docker build -t eero-dns-sync:ci .

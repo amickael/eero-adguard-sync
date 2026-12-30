@@ -1,0 +1,93 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "make: install",
+      "type": "shell",
+      "command": "make",
+      "args": ["install"],
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "make: install-dev",
+      "type": "shell",
+      "command": "make",
+      "args": ["install-dev"],
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "make: dev",
+      "type": "shell",
+      "command": "make",
+      "args": ["dev"],
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "make: lint",
+      "type": "shell",
+      "command": "make",
+      "args": ["lint"],
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "make: format",
+      "type": "shell",
+      "command": "make",
+      "args": ["format"],
+      "group": "none",
+      "problemMatcher": []
+    },
+    {
+      "label": "make: test",
+      "type": "shell",
+      "command": "make",
+      "args": ["test"],
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "make: check (lint + test)",
+      "type": "shell",
+      "command": "make",
+      "args": ["check"],
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "make: run CLI (--help)",
+      "type": "shell",
+      "command": "make",
+      "args": ["run", "ARGS=--help"],
+      "group": "none",
+      "problemMatcher": []
+    },
+    {
+      "label": "make: run CLI (--version)",
+      "type": "shell",
+      "command": "make",
+      "args": ["run", "ARGS=--version"],
+      "group": "none",
+      "problemMatcher": []
+    },
+    {
+      "label": "make: build",
+      "type": "shell",
+      "command": "make",
+      "args": ["build"],
+      "group": "build",
+      "problemMatcher": []
+    },
+    {
+      "label": "make: clean",
+      "type": "shell",
+      "command": "make",
+      "args": ["clean"],
+      "group": "build",
+      "problemMatcher": []
+    }
+  ]
+}

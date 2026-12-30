@@ -1,0 +1,126 @@
+from dataclasses import asdict
+from typing import ClassVar
+from urllib.parse import urlparse
+
+from requests import HTTPError
+
+from eero_dns_sync.models import AdGuardClientDevice, AdGuardCredentialSet
+from eero_dns_sync.utils import BaseURLSession
+
+# AdGuard Home API documentation: https://github.com/AdguardTeam/AdGuardHome/wiki/AdGuard-Home-API
+
+class AdGuardClient:
+    model_fields: ClassVar[set[str]] = {
+        "ids",
+        "name",
+        "tags",
+        "use_global_settings",
+        "use_global_blocked_services",
+    }
+
+    def __init__(
+        self,
+        server_ip: str,
+        auto_auth: bool = False,
+        credentials: AdGuardCredentialSet = None,
+        timeout: float = 10.0,
+    ):
+        if not server_ip.endswith("/"):
+            server_ip += "/"
+        server_url = urlparse(server_ip, "http").geturl().replace("///", "//")
+        self.session = BaseURLSession(server_url, timeout=timeout)
+        self.__logged_in = False
+        if auto_auth:
+            if not isinstance(credentials, AdGuardCredentialSet):
+                raise ValueError(
+                    "Parameter 'credentials' is required when 'auto_auth' is True"
+                )
+            self.authenticate(credentials)
+
+    @property
+    def is_authenticated(self) -> bool:
+        return self.__logged_in
+
+    def authenticate(self, credentials: AdGuardCredentialSet):
+        resp = self.session.post("control/login", json=asdict(credentials))
+        resp.raise_for_status()
+        self.__logged_in = True
+
+    def get_clients(self) -> list[AdGuardClientDevice]:
+        resp = self.session.get("control/clients")
+        resp.raise_for_status()
+        data = resp.json()
+        clients: list[AdGuardClientDevice] = []
+        client_list = data["clients"]
+        if not client_list:
+            return []
+        for client in client_list:
+            new_client = {}
+            for key in self.model_fields:
+                new_client[key] = client[key]
+            clients.append(AdGuardClientDevice(**new_client, params=client))
+        return clients
+
+    def __perform_client_action(self, endpoint: str, payload: dict) -> dict:
+        try:
+            resp = self.session.post(endpoint, json=payload)
+            resp.raise_for_status()
+        except HTTPError as exc:
+            detail = ""
+            try:
+                detail = exc.response.text
+            except AttributeError:
+                pass
+            raise RuntimeError(
+                f"AdGuard Home request to {endpoint} failed: {detail}"
+            ) from exc
+        return payload
+
+    def add_client_device(self, device: AdGuardClientDevice) -> dict:
+        # Send only the fields AdGuard's add request accepts. ``params`` is a
+        # private carry-over of the raw object read back from the server, so it
+        # is excluded here -- see :meth:`request_payload`.
+        payload = device.request_payload
+        return self.__perform_client_action("control/clients/add", payload)
+
+    def remove_client_device(self, device_name: str) -> dict:
+        payload = {"name": device_name}
+        return self.__perform_client_action("control/clients/delete", payload)
+
+    def update_client_device(
+        self, device_name: str, device: AdGuardClientDevice
+    ) -> dict:
+        # AdGuard replaces the client's whole state, so the desired state is the
+        # device's current field values -- not a merge of the raw ``params`` blob
+        # (which carries the nested ``name`` object and version-specific keys that
+        # make the server reject the body with HTTP 400).
+
+        # /control/clients/update decodes ``data`` into a strict Client struct
+        # and expects the desired client state nested under a single ``data``
+        # key at the top level of the request body.
+        data = device.request_payload
+
+        # Ensure the payload has a name field (some versions of AdGuard require this)
+        if "name" not in data:
+            data["name"] = device_name
+
+        # Validate that all fields are properly formatted to avoid 400 errors
+        for field in ("ids", "tags"):
+            if data.get(field) is None:
+                data[field] = []
+            elif not isinstance(data.get(field), list):
+                # Convert single values to lists, but handle edge cases
+                if data.get(field) == "":
+                    data[field] = []
+                else:
+                    data[field] = [data[field]]
+
+        payload = {"name": device_name, "data": data}
+        return self.__perform_client_action("control/clients/update", payload)
+
+
+
+    def clear_clients(self):
+        clients = self.get_clients()
+        for client in clients:
+            self.remove_client_device(client.name)

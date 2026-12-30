@@ -1,6 +1,90 @@
+# Packaging metadata and dependencies for eero-dns-sync.
+#
+# This file is the single source of truth for the project's metadata and its
+# dependencies:
+#
+#   * runtime deps      -> [project].dependencies
+#   * dev/build/quality -> [project.optional-dependencies].dev
+#                          (`pip install -e ".[dev]"`, or pinned via the lock
+#                           files - see below)
+#   * lock files        -> requirements.lock / requirements-dev.lock are
+#                          re-pinned from this file by `make lock`
+#                          (pip-compile). CI and `make install-dev` install
+#                          from requirements-dev.lock.
+#
+# The version lives in the VERSION file (read dynamically at build time) so
+# the Dockerfile and unraid/ templates can read it without building.
+
 [build-system]
 requires = [
-    "setuptools>42",
-    "wheel"
+    "setuptools>=61",
+    "wheel",
+    "build>=1.2.0",
 ]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "eero-dns-sync"
+description = "Sync Eero DHCP client list to AdGuard Home"
+readme = "README.md"
+# Python 3.12+ to match the CI matrix. The code uses PEP 585/604 annotations
+# (e.g. ``list[str]``, ``str | None``) without ``from __future__ import
+# annotations``, so it cannot run on older interpreters. (The old setup.py
+# claimed >=3.8, which ruff now proves was never actually true.)
+requires-python = ">=3.12"
+authors = [
+    { name = "Andrew Mickael", email = "andrew.mickael@gmail.com" },
+]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+dynamic = ["version"]
+dependencies = [
+    # Lower-bound constraints so modern, security-patched releases are allowed
+    # while keeping a known-good floor. ``eero`` is pinned exactly because
+    # 0.0.2 is the only version published to PyPI.
+    "requests>=2.31.0",
+    "appdata>=2.1.1",
+    "click>=8.1.0",
+    "macaddress>=1.1.3",
+    "python-dotenv>=1.0.0",
+    "eero==0.0.2",
+]
+
+[project.optional-dependencies]
+# Development / build / quality tooling. `make install-dev` installs these
+# pinned (from requirements-dev.lock); `pip install -e ".[dev]"` installs
+# them loosely.
+dev = [
+    "build>=1.2.0",
+    "twine>=5.0.0",
+    "ruff>=0.6.0",
+    "pytest>=8.0.0",
+    # Regenerates the lock files (`make lock`).
+    "pip-tools>=7.4.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/bkushner1313/eero-dns-sync"
+
+[project.scripts]
+# The project's own name (used by the Docker / unRAID entry-points).
+eero-sync = "eero_dns_sync.main:cli"
+# Legacy name kept for backwards compatibility.
+eag-sync = "eero_dns_sync.__main__:cli"
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.dynamic]
+version = {file = ["VERSION"]}
+
+[tool.setuptools.packages.find]
+# Only ship the package itself (test/ has no __init__.py and is excluded,
+# matching the previous find_packages() behaviour).
+include = ["eero_dns_sync*"]

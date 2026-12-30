@@ -1,0 +1,50 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run eero_dns_sync CLI",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "eero_dns_sync",
+      "args": ["--help"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Debug sync command",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "eero_dns_sync",
+      "args": ["sync"],
+      "env": {
+        "EAG_ADGUARD_HOST": "http://192.168.5.100",
+        "EAG_ADGUARD_USER": "brian",
+        "EAG_ADGUARD_PASS": "ghound13"
+      },
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Debug clear command",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "eero_dns_sync",
+      "args": ["clear"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    },
+    {
+      "name": "Debug tests (pytest)",
+      "type": "debugpy",
+      "request": "launch",
+      "module": "pytest",
+      "args": ["-q"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "justMyCode": true
+    }
+  ]
+}

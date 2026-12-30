@@ -1,16 +1,20 @@
-# Eero-AdGuard-Sync
-Sync Eero DHCP client list to AdGuard Home
+# Eero-DNS-Sync
+Sync Eero DHCP client list to AdGuard Home — and, coming soon, Pi-hole.
 
-[![Release](https://github.com/amickael/eero-adguard-sync/actions/workflows/python-publish.yml/badge.svg)](https://github.com/amickael/eero-adguard-sync/actions/workflows/python-publish.yml)
-[![PyPI](https://img.shields.io/pypi/v/eero-adguard-sync?color=blue)](https://pypi.org/project/eero-adguard-sync/)
+> [!NOTE]
+> **This is a fork of [amickael/eero-adguard-sync](https://github.com/amickael/eero-adguard-sync).**
+>
+> This fork is maintained at [bkushner1313/eero-dns-sync](https://github.com/bkushner1313/eero-dns-sync).
+> Beyond the original AdGuard Home sync, it is planned to also sync with
+> [Pi-hole](https://pi-hole.net/). See [FORK.md](FORK.md) for provenance and the roadmap.
+
+[![Release](https://github.com/bkushner1313/eero-dns-sync/actions/workflows/python-publish.yml/badge.svg)](https://github.com/bkushner1313/eero-dns-sync/actions/workflows/python-publish.yml)
+[![PyPI](https://img.shields.io/pypi/v/eero-dns-sync?color=blue)](https://pypi.org/project/eero-dns-sync/)
 [![Code style](https://img.shields.io/badge/code%20style-black-black)](https://github.com/psf/black)
-
-
-![eero-adguard-sync](https://repository-images.githubusercontent.com/445873210/a0dcb692-fe53-4e6e-83a9-4507664080c1)
 
 Table of Contents
 =================
-* [Eero-Adguard-Sync](#eero-adguard-sync)
+* [Eero-DNS-Sync](#eero-dns-sync)
    * [Dependencies](#-dependencies)
    * [Installation](#️-installation)
    * [Usage](#-usage)
@@ -30,7 +34,7 @@ Table of Contents
 ## 🛠️ Installation
 Install from PyPI using `pip`, you may need to use `pip3` depending on your installation:
 ```shell
-pip install eero-adguard-sync
+pip install eero-dns-sync
 ```
 
 ## 🚀 Usage
@@ -86,6 +90,34 @@ Options:
   -y, --confirm  Skip interactive confirmation
   --help         Show this message and exit.
 ```
+
+## 🔑 Configuration
+
+Credentials and settings can be supplied via environment variables instead of
+command-line flags, which is handy for cron jobs, the Docker image, or when you
+want to keep secrets out of your shell history. The variable names match those
+used by the [Docker image](#-docker).
+
+| Variable | Option | Description |
+|----------|--------|-------------|
+| `EAG_ADGUARD_HOST` | `--adguard-host` | AdGuard Home host IP address |
+| `EAG_ADGUARD_USER` | `--adguard-user` | AdGuard Home username |
+| `EAG_ADGUARD_PASS` | `--adguard-password` | AdGuard Home password |
+| `EAG_EERO_COOKIE` | `--eero-cookie` | Eero session cookie value |
+
+### `.env` file
+
+To keep these out of your shell history, put them in a `.env` (or `.ENV`) file
+in the project directory. It is loaded automatically on every run and is
+git-ignored. A template is included:
+
+```shell
+cp .env.example .env
+$EDITOR .env
+```
+
+**Precedence** (highest to lowest): command-line flag → variable already
+exported in your shell → `.env` / `.ENV` file → interactive prompt.
 
 ## 🔮 Autocompletion
 To enable tab completion you will need to configure your preferred shell to use it. Currently `bash` and `zsh` are supported.

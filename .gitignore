@@ -103,6 +103,9 @@ celerybeat.pid
 
 # Environments
 .env
+.env.*
+!.env.example
+.ENV
 .venv
 env/
 venv/
@@ -129,3 +132,4 @@ dmypy.json
 .pyre/
 
 .idea
+out.txt

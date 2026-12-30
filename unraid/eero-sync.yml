@@ -1,0 +1,166 @@
+---
+# unRAID Community Application template for eero-dns-sync.
+#
+# Drop this into a unRAID community-app repo (or point unRAID's "Add Container"
+# at the published image). Every EAG_* below maps 1:1 to a constant in
+# eero_dns_sync/utils/env.py, so the unRAID form and the CLI stay in lock-step.
+#
+# Defaults mirror the Dockerfile's ENV block. Leave a field blank to inherit the
+# default shown in the description.
+
+# ---- catalog metadata ------------------------------------------------------
+Name: eero-sync
+Category: Network/Utilities
+# Registry / repository of the published image. Override for a self-hosted build.
+Repository: bkushner1313/eero-dns-sync
+Registry: docker.io
+# Image tag. Set the image tag below to a concrete version or `latest`.
+Tag: latest
+# The container keeps the Eero list in sync in the foreground; no published ports
+# are required (all traffic is outbound HTTP to your Eero / AdGuard / Pi-hole).
+Network: bridge
+Shell: /bin/sh
+# unRAID restart policy; "unmanned" keeps it running for the whole uptime.
+RestartPolicy: unless-stopped
+# Where the Eero session cookie is cached. Mount a unRAID share here so the
+# authenticated Eero session survives container restarts (otherwise a fresh
+# session cookie must be supplied via EAG_EERO_COOKIE).
+Volume: /data
+# Capabilities / privileges. The sync needs no elevated capabilities.
+CapAdd: ''
+
+# ---- runtime configuration --------------------------------------------------
+# How the container runs. EAG_MODE is consumed by docker/entrypoint.sh:
+#   loop (default) - sync forever every EAG_INTERVAL (recommended; no cron needed)
+#   once           - run a single pass and exit
+#   cron           - install EAG_CRON_SCHEDULE and run crond in the foreground
+EAG_MODE: loop
+# How often the loop runs. A number of seconds, or a suffixed value such as
+# 15m / 2h / 1d. Only used when EAG_MODE=loop. Default: 3600 (1 hour).
+EAG_INTERVAL: 3600
+# Cron expression used only when EAG_MODE=cron. Default: 0 0 * * * (daily).
+EAG_CRON_SCHEDULE: 0 0 * * *
+
+# Which DNS backend(s) to sync: adguard (default), pihole, or both. A backend that
+# is not configured is skipped with a warning rather than failing the run.
+EAG_TARGET: adguard
+
+# ---- Eero ------------------------------------------------------------------
+# Eero session cookie. Paste the `eero` cookie to avoid an interactive login, or
+# leave blank and let the mounted /data cache hold the authenticated session.
+EAG_EERO_COOKIE: ''
+# Optional: Eero network to sync, by name or index. Skips the interactive prompt
+# for multi-network accounts.
+EAG_NETWORK: ''
+
+# ---- AdGuard Home backend (required when EAG_TARGET includes adguard) -------
+# EAG_ADGUARD_HOST: http://192.168.1.100
+EAG_ADGUARD_HOST: ''
+EAG_ADGUARD_USER: admin
+EAG_ADGUARD_PASS: ''
+
+# ---- Pi-hole backend (optional; used when EAG_TARGET includes pihole) --------
+# EAG_PIHOLE_HOST: http://192.168.1.5
+EAG_PIHOLE_HOST: ''
+# Web interface API token (preferred). Falls back to the Web UI password below.
+EAG_PIHOLE_AUTH: ''
+EAG_PIHOLE_PASS: ''
+
+# ---- variables -------------------------------------------------------------
+# The list below is what a unRAID community-app builder renders as the form.
+# Each entry: var -> on-screen name, input type, default, help text, required.
+vars:
+  - var: 'EAG_MODE'
+    name: 'Run mode'
+    input: 'select'
+    default: 'loop'
+    description: 'loop (sync forever, recommended) | once (one pass) | cron (scheduled via EAG_CRON_SCHEDULE)'
+    required: 'false'
+
+  - var: 'EAG_INTERVAL'
+    name: 'Sync interval'
+    input: 'text'
+    default: '3600'
+    description: 'How often loop mode runs: seconds, or 15m / 2h / 1d. Default 3600 (1 hour).'
+    required: 'false'
+
+  - var: 'EAG_CRON_SCHEDULE'
+    name: 'Cron schedule'
+    input: 'text'
+    default: '0 0 * * *'
+    description: 'Cron expression used only when EAG_MODE=cron.'
+    required: 'false'
+
+  - var: 'EAG_TARGET'
+    name: 'DNS backend target'
+    input: 'select'
+    default: 'adguard'
+    description: 'adguard | pihole | both. An unconfigured backend is skipped, not failed.'
+    required: 'false'
+
+  - var: 'EAG_EERO_COOKIE'
+    name: 'Eero session cookie'
+    input: 'text'
+    default: ''
+    description: 'Eero session cookie to skip interactive login. Or mount /data to persist it.'
+    required: 'false'
+
+  - var: 'EAG_NETWORK'
+    name: 'Eero network'
+    input: 'text'
+    default: ''
+    description: 'Eero network to sync, by name or index (skips the multi-network prompt).'
+    required: 'false'
+
+  - var: 'EAG_ADGUARD_HOST'
+    name: 'AdGuard Home host'
+    input: 'text'
+    default: ''
+    description: 'AdGuard Home host/IP, e.g. http://192.168.1.100. Required for adguard target.'
+    required: 'false'
+
+  - var: 'EAG_ADGUARD_USER'
+    name: 'AdGuard Home username'
+    input: 'text'
+    default: 'admin'
+    description: 'AdGuard Home admin username.'
+    required: 'false'
+
+  - var: 'EAG_ADGUARD_PASS'
+    name: 'AdGuard Home password'
+    input: 'text'
+    default: ''
+    description: 'AdGuard Home admin password.'
+    required: 'false'
+
+  - var: 'EAG_PIHOLE_HOST'
+    name: 'Pi-hole host'
+    input: 'text'
+    default: ''
+    description: 'Pi-hole host/IP, e.g. http://192.168.1.5. Required for pihole target.'
+    required: 'false'
+
+  - var: 'EAG_PIHOLE_AUTH'
+    name: 'Pi-hole API token'
+    input: 'text'
+    default: ''
+    description: 'Pi-hole Web interface API token (preferred auth).'
+    required: 'false'
+
+  - var: 'EAG_PIHOLE_PASS'
+    name: 'Pi-hole password'
+    input: 'text'
+    default: ''
+    description: 'Pi-hole Web UI password (fallback to a token).'
+    required: 'false'
+
+# ---- optional volumes ------------------------------------------------------
+# Persist the Eero session cookie so restarts do not force a re-login.
+# On unRAID, mount a share at /data (e.g. /mnt/user/appdata/eero-sync).
+volumes:
+  - var: '/data'
+    name: 'State (Eero session cookie)'
+    default: '/mnt/user/appdata/eero-sync'
+    description: 'Persisted Eero session cookie. Leave unset for an ephemeral container.'
+    required: 'false'
+

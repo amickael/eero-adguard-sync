@@ -1,0 +1,10 @@
+{
+  "python.testing.pytestEnabled": true,
+  "python.testing.autoRunTests": "onFolderOpen",
+  "python.testing.pytestArgs": ["-q"],
+  "python.testing.unittestEnabled": false,
+  "editor.tabSize": 4,
+  "files.trimTrailingWhitespace": true,
+  "files.insertFinalNewline": true,
+  "python.terminal.useEnvFile": true
+}
