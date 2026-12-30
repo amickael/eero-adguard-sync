@@ -1,7 +1,0 @@
-# Development / build / quality dependencies for eero-sync.
-#
-# Install with `make install-dev` (or `pip install -r requirements-dev.txt`).
-build>=1.2.0
-twine>=5.0.0
-ruff>=0.6.0
-pytest>=8.0.0

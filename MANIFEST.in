@@ -1,0 +1,5 @@
+# Ensure the sdist carries the files needed to build it: the version is read
+# from the VERSION file at build time (see pyproject.toml), so without this
+# line an sdist would not be buildable. README.md, LICENSE, and pyproject.toml
+# are included automatically by setuptools.
+include VERSION

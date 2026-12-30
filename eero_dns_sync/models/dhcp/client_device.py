@@ -1,12 +1,9 @@
 from abc import ABC, abstractmethod
-from typing import Generic, TypeVar
 
 from .client_table import DHCPClient
 
-T = TypeVar("T")
 
-
-class DHCPClientDevice(ABC, Generic[T]):
+class DHCPClientDevice[T](ABC):
     @abstractmethod
     def to_dhcp_client(self) -> DHCPClient:
         raise NotImplementedError

@@ -7,6 +7,11 @@
 # GitHub release is published. See that workflow for the PyPI + Docker Hub
 # publish steps.
 #
+# Dependencies are declared in pyproject.toml and installed from the
+# committed, pinned lock files (requirements*.lock) via the Makefile, so CI
+# and a local `make install-dev` build the exact same environment. `make
+# lock` re-pins the lock files from pyproject.toml.
+#
 # For more information see:
 # https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-python
 
@@ -40,11 +45,17 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
+          # Key the pip cache on the lock files the install actually uses.
+          # The default pattern only hashes **/requirements.txt, which would
+          # miss changes to the committed .lock files.
+          cache-dependency-path: |
+            requirements.lock
+            requirements-dev.lock
 
+      # make install-dev upgrades pip and installs the package in editable
+      # mode plus the pinned dev dependencies from requirements-dev.lock.
       - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -e . -r requirements-dev.txt
+        run: make install-dev
 
       - name: Lint (ruff)
         run: make lint
@@ -61,7 +72,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # 7.0.1
 
       # Build the canonical source-built image. Its context MUST be the
-      # repository root so `COPY . .` can see the package, requirements.txt,
+      # repository root so `COPY . .` can see the package, requirements.lock,
       # VERSION, and the docker/ helpers it copies in.
       - name: Build image
         run: docker build -t eero-dns-sync:ci .

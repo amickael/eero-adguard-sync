@@ -11,7 +11,7 @@ PIP ?= pip
 # Extra arguments forwarded to the CLI targets (run/sync/clear).
 ARGS ?=
 
-.PHONY: help venv install install-dev dev lint format fmt test test-fast check run sync clear build publish clean distclean
+.PHONY: help venv install install-dev dev lock lint format format-unsafe fmt test test-fast check run sync clear build publish clean distclean
 
 help: ## Show this help
 	@printf '%s\n' \
@@ -21,8 +21,9 @@ help: ## Show this help
 		'  help         Show this help (default target)' \
 		'  venv         Create an isolated .venv with project + dev dependencies' \
 		'  install      Install the package in editable mode (pip install -e .)' \
-		'  install-dev  Install the package plus dev/quality/build dependencies' \
+		'  install-dev  Install the package plus dev deps, pinned by requirements-dev.lock' \
 		'  dev          Alias for install-dev' \
+		'  lock         Re-pin requirements*.lock from pyproject.toml' \
 		'  lint         Lint the project with ruff' \
 		'  format       Auto-fix and lint with ruff (alias: fmt)' \
 		'  test         Run the test suite with pytest' \
@@ -42,20 +43,28 @@ help: ## Show this help
 		'  - Use the Run eero_dns_sync CLI and Debug launch configs' \
 		'    from the Debug panel.' \
 		'  - Override the interpreter: make PYTHON=python3.11 install' \
+		'  - Loose dev install (no lock): pip install -e ".[dev]"' \
 		'  - For a clean, reproducible env, use: make venv (a compatible pytest)'
 
 install: ## Install the package in editable mode
 	$(PYTHON) -m pip install -e .
 
-install-dev: install ## Install the package plus dev dependencies
-	$(PYTHON) -m pip install -r requirements-dev.txt
+install-dev: ## Install the package plus pinned dev dependencies (lock file)
+	$(PYTHON) -m pip install --upgrade pip
+	$(PYTHON) -m pip install -e . -r requirements-dev.lock
 
-dev: install-dev ## Alias: install the package plus dev dependencies
+dev: install-dev ## Alias: install the package plus pinned dev dependencies
+
+lock: ## Re-pin requirements*.lock from pyproject.toml
+	$(PYTHON) -m piptools compile --strip-extras --upgrade \
+		pyproject.toml --output-file requirements.lock
+	$(PYTHON) -m piptools compile --strip-extras --upgrade --all-extras \
+		pyproject.toml --output-file requirements-dev.lock
 
 venv: ## Create an isolated .venv with project + dev dependencies
 	$(PYTHON) -m venv .venv
 	.venv/bin/python -m pip install -q --upgrade pip
-	.venv/bin/python -m pip install -q -e . -r requirements-dev.txt
+	.venv/bin/python -m pip install -q -e . -r requirements-dev.lock
 	echo 'Use it:  source .venv/bin/activate   or   make PYTHON=.venv/bin/python test'
 
 
